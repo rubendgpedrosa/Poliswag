@@ -20,7 +20,7 @@ LEARN_INSTRUCTIONS = (
     "o funcionamento interno do bot ou do scanner. Não repitas o que já sabes. "
     "Quando terminares, responde só OK."
 )
-MAX_PER_CHANNEL = 200
+MAX_PER_CHANNEL = 2000  # one run catches up after an outage (~3 days of #convívio)
 FIRST_RUN = 100
 MAX_CHARS = 12000
 
