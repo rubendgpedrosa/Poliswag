@@ -8,7 +8,6 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -16,6 +15,7 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 STATE_DIR = Path("/var/lib/scanner-update")
 STACK = Path("/root/unonwhash/docker-compose.yml")
@@ -28,7 +28,6 @@ SERVICES = {
         "golbat",
         "rotom-ng",
         "poracle",
-        "lork",
         "koji",
         "fletchling",
     )
@@ -68,7 +67,11 @@ def run(args, cwd=None, timeout=60):
     allowed = (
         args[:2] in (["docker", "inspect"], ["docker", "pull"])
         or args[:3]
-        in (["docker", "image", "inspect"], ["docker", "image", "tag"], ["docker", "image", "ls"])
+        in (
+            ["docker", "image", "inspect"],
+            ["docker", "image", "tag"],
+            ["docker", "image", "ls"],
+        )
         or (
             args[:3] == ["docker", "image", "rm"]
             and len(args) == 4

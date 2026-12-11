@@ -5,7 +5,8 @@
 | Services | Policy |
 | --- | --- |
 | Dragonite, Admin, Golbat, Rotom-NG | Download immutable images; prepare separate version overrides |
-| Poracle, Lork, Koji, Fletchling | Download immutable images; await manual deployment |
+| Poracle, Koji, Fletchling | Download immutable images; await manual deployment |
+| Lork, Lork-level | Not updated: unused since Poliswag Passport (2026-12-10) and behind Compose profiles, so `compose config` no longer lists them. Add `lork` back to `SERVICES` on a rollback to it |
 | Scanner MariaDB | Download immutable patch images; automatically apply during the next orderly host shutdown/reboot |
 | Tileserver | Report only; preserve the configured pin |
 
