@@ -49,6 +49,21 @@ _MOD_TOPICS = {
 }
 
 
+def audience(cog, command):
+    """ "owner", "mods" or "all", from the same gates that refuse the
+    command: an owner cog, a cog_check, or a permissions check on it.
+    modules/dm_policy.py uses it too, so DMs open exactly what !help lists."""
+    if (cog and cog.qualified_name in _OWNER_COGS) or is_owner in command.checks:
+        return "owner"
+    has_cog_check = cog is not None and (
+        getattr(type(cog), "cog_check", commands.Cog.cog_check)
+        is not commands.Cog.cog_check
+    )
+    if has_cog_check or is_mod in command.checks:
+        return "mods"
+    return "all"
+
+
 class EmbedHelpCommand(commands.HelpCommand):
     def __init__(self):
         super().__init__(
@@ -68,8 +83,12 @@ class EmbedHelpCommand(commands.HelpCommand):
         return _COG_DISPLAY_NAMES.get(cog.qualified_name, cog.qualified_name)
 
     async def _send_embed(self, embed, *, private=False):
-        """Owner-only help goes to the owner's DM, never the guild channel."""
-        if private and self.context.guild is not None:
+        """Owner-only help goes to the owner's DM, except in the mod channel."""
+        mod_channel = getattr(self.context.bot, "MOD_CHANNEL", None)
+        in_mod_channel = (
+            mod_channel is not None and self.context.channel.id == mod_channel.id
+        )
+        if private and self.context.guild is not None and not in_mod_channel:
             try:
                 await self.context.author.send(embed=embed)
             except discord.HTTPException:
@@ -138,16 +157,7 @@ class EmbedHelpCommand(commands.HelpCommand):
         return False
 
     def _audience(self, cog, command):
-        """ "owner", "mods" or "all", from the same gates that refuse the
-        command: an owner cog, a cog_check, or a permissions check on it."""
-        if (cog and cog.qualified_name in _OWNER_COGS) or is_owner in command.checks:
-            return "owner"
-        has_cog_check = cog is not None and (
-            type(cog).cog_check is not commands.Cog.cog_check
-        )
-        if has_cog_check or is_mod in command.checks:
-            return "mods"
-        return "all"
+        return audience(cog, command)
 
     async def send_bot_help(self, mapping):
         prefix = self.context.clean_prefix

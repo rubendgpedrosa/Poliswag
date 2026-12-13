@@ -6,6 +6,9 @@ an author id, which a DM satisfies exactly as well as the mod channel
 does. Neither is a gate on DMs, so without this a stranger who opens one
 gets `!questleiria` and `!accounts` for free.
 
+Commands that !help lists for everyone (modules.help_command.audience) run in
+a DM for server members. Mod and owner commands stay with mods and the owner.
+
 The Pokédex cog (cogs/pokedex.py) is the exception, and a deliberate one:
 `!pokedex` (alias `!trades`, `!trocas`) and `!resumo` are advertised as DM
 commands and carry their own membership check.
@@ -19,6 +22,8 @@ place that asks for it: in a channel it deletes the command and DMs anyway.
 """
 
 from modules.config import Config
+from modules.help_command import audience
+from modules.membership import is_member
 
 # Cog qualified names. The cog was "Trades" until 2026-09-24; a rename that
 # forgets this set silently drops members' DM logins (a test pins it).
@@ -37,6 +42,16 @@ def may_run_in_dm(ctx) -> bool:
 
     cog_name = ctx.cog.qualified_name if ctx.cog else None
     if cog_name in DM_EXEMPT_COGS:
+        return True
+
+    # A command !help lists for everyone (no owner or mod gate) is open to
+    # members in a DM too, so !help and !quest<área> answer there.
+    command = getattr(ctx, "command", None)
+    if (
+        command is not None
+        and audience(ctx.cog, command) == "all"
+        and is_member(ctx.bot, ctx.author.id)
+    ):
         return True
 
     admin_ids = getattr(ctx.bot, "ADMIN_USERS_IDS", None) or []

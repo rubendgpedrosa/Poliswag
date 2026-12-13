@@ -35,6 +35,8 @@ def make_ctx(author_id=STRANGER_ID, guild=False, cog="Quests", invoked="questlei
         ctx.cog.qualified_name = cog
     ctx.bot.ADMIN_USERS_IDS = [str(ADMIN_ID), str(MY_ID)]
     ctx.bot.utility.log_to_file = MagicMock()
+    # One cached guild where the author is not a member.
+    ctx.bot.guilds = [MagicMock(members=[object()], get_member=lambda _id: None)]
     return ctx
 
 
@@ -72,8 +74,41 @@ class TestPokedexIsExempt:
     def test_only_the_trades_cog_is_exempt(self):
         assert may_run_in_dm(make_ctx(cog="Accounts", invoked="accounts")) is False
 
-    def test_a_command_outside_any_cog_is_not_exempt(self):
-        assert may_run_in_dm(make_ctx(cog=None, invoked="help")) is False
+
+class TestPublicCommandsInADm:
+    """What !help lists for everyone runs in a DM for members; mod and
+    owner commands do not."""
+
+    @staticmethod
+    def _ctx(name, member=True):
+        from discord.ext import commands
+
+        import cogs.quests as quests
+
+        ctx = make_ctx(cog=None, invoked=name)
+        if name == "help":
+
+            async def callback(_ctx):
+                pass
+
+            ctx.command = commands.Command(callback, name="help")
+        else:
+            cog = quests.Quests(MagicMock())
+            ctx.cog = cog
+            ctx.command = next(c for c in cog.get_commands() if c.name == name)
+        found = object() if member else None
+        ctx.bot.guilds = [MagicMock(members=[object()], get_member=lambda _id: found)]
+        return ctx
+
+    @pytest.mark.parametrize("name", ["help", "quest", "questleiria"])
+    def test_a_member_runs_public_commands(self, name):
+        assert may_run_in_dm(self._ctx(name)) is True
+
+    def test_a_member_cannot_run_a_mod_command(self):
+        assert may_run_in_dm(self._ctx("scan")) is False
+
+    def test_a_non_member_is_refused(self):
+        assert may_run_in_dm(self._ctx("help", member=False)) is False
 
 
 class TestLogging:
