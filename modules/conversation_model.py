@@ -543,8 +543,11 @@ AGENT_INSTRUCTIONS = (
     "map_query (name, start, end em hora de Portugal, event_type, link). Para "
     '"que eventos há", datas e horas de eventos, Raid Hours, Spotlight Hours, '
     "Community Days e Max Mondays, consulta primeiro essa tabela, filtrada por "
-    "start e end à volta de agora; usa a pesquisa web só para pormenores que "
-    "a tabela não tem (bónus, Shinies, counters).\n\n"
+    "start e end à volta de agora. A tabela pode estar desatualizada: "
+    "confirma depois com a pesquisa web (Leek Duck, site oficial) e usa-a "
+    "para os pormenores (bónus, Shinies, counters). Se a web for mais recente "
+    "ou disser outra coisa (evento adiado, cancelado, novo ou com outras "
+    "horas), segue a web.\n\n"
     "Fontes: pesquisa sempre antes de responder sobre onde ou quando um "
     "Pokémon apareceu (eventos, Raids, Max Battles, Research), se ainda está "
     "disponível ou se é bom numa Raid ou Max Battle; não respondas isso só de "
