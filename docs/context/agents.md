@@ -385,8 +385,14 @@ views over golbat, poliswag and the Dragonite area fences
 (`scripts/hermiswag_db.sql`, applied as the database root; re-runnable). No
 accounts, proxies, workers, players, encounter ids, the scanner's account names
 or shiny prediction data are in any view; a query on another schema is refused
-by the server (1142). `AGENT_INSTRUCTIONS` (the public rules minus the
-no-tools line, plus how to use the tools) are what Hermiswag gets.
+by the server (1142). `AGENT_INSTRUCTIONS` are what Hermiswag gets on every request. Since
+2026-12-16 they hold only the per-request rules (terms, payload fields, topics,
+events from the `event` view, sources, public data and privacy, links, security,
+JSON and image output); persona, tone, answer length, the team, the tools and the
+learning rules live only in Hermiswag's `SOUL.md` (one source for each rule).
+`INSTRUCTIONS` stays whole for the worker fallback. Events are never kept in its
+memory: `LEARN_INSTRUCTIONS` and SOUL.md forbid events and any map data, and new
+memory notes start with the month (`[2026-12]`).
 
 **Community knowledge (2026-11-08).** `/home/hermiswag/knowledge/community.md`
 (~63 KB, 14 sections) was distilled from about 35 600 member messages
