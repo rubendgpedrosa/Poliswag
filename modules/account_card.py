@@ -105,6 +105,9 @@ def _device_view(device):
     if device is None:
         return {"state": "off", "text": "Rotom unavailable", "names": ""}
     names = ", ".join(device.get("names") or [])
+    versions = ", ".join(device.get("versions") or [])
+    if names and versions:
+        names = f"{names} · PoliSnatch {versions}"
     if not device.get("connected"):
         return {"state": "off", "text": "Device offline", "names": names}
     workers = device.get("workers") or {}

@@ -169,7 +169,8 @@ class AccountMonitor(LoggingMixin):
             )
 
     async def _fetch_device(self, device_key):
-        """Connected flag, device names and worker counts; None if Rotom failed."""
+        """Connected flag, device names, PoliSnatch versions and worker
+        counts; None if Rotom failed."""
         device_status = await fetch_data(device_key, log_fn=self._log)
         if device_status is None:
             return None
@@ -179,6 +180,10 @@ class AccountMonitor(LoggingMixin):
             "connected": bool(connected),
             "names": [_device_name(d) for d in connected],
             "workers": _worker_counts(devices),
+            # The PoliSnatch build each connected device reports to Rotom.
+            "versions": sorted(
+                {str(d["version"]) for d in connected if d.get("version")}
+            ),
         }
 
     async def get_pool_stats(self):

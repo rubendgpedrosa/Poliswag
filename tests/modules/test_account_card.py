@@ -20,12 +20,24 @@ def _acc(in_use=0, ready=0, never_used=0, cooldown=0, out_detail=None):
     }
 
 
-def _dev(connected=True, total=50, in_use=45, names=("PocoF2Pro",)):
+def _dev(connected=True, total=50, in_use=45, names=("PocoF2Pro",), versions=()):
     return {
         "connected": connected,
         "names": list(names),
         "workers": {"total": total, "in_use": in_use},
+        "versions": list(versions),
     }
+
+
+def test_device_names_carry_the_polisnatch_version():
+    from modules.account_card import _device_view
+
+    assert (
+        _device_view(_dev(versions=("0.3.97",)))["names"]
+        == "PocoF2Pro · PoliSnatch 0.3.97"
+    )
+    assert _device_view(_dev())["names"] == "PocoF2Pro"
+    assert _device_view(_dev(names=(), versions=("0.3.97",)))["names"] == ""
 
 
 def _scan(accounts, device):

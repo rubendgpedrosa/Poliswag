@@ -1028,3 +1028,19 @@ class TestBuildAccountCard:
         account_monitor.poliswag.image_generator.generate_image_from_account_stats = gen
         assert await account_monitor.build_account_card() == b"PNG"
         gen.assert_awaited_once_with(pools, area)
+
+
+async def test_fetch_device_reports_the_polisnatch_versions(account_monitor, mocker):
+    _route_fetch(
+        mocker,
+        {
+            "device_status": {
+                "devices": [
+                    {"id": "PocoF2Pro", "is_connected": True, "version": "0.3.97"},
+                    {"id": "Old", "is_connected": False, "version": "0.3.10"},
+                ]
+            }
+        },
+    )
+    device = await account_monitor._fetch_device("device_status")
+    assert device["versions"] == ["0.3.97"]
