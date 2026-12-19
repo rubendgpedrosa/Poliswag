@@ -22,6 +22,11 @@ STAFF_WINDOW = 10 * 60
 QUIET = 45
 MIN_GAP = 3 * 60
 MAX_CHAIN = 3
+# Moderação without a tag (owner, 2026-12-19: "too jittery"): at most one
+# unprompted reply per STAFF_MIN_GAP and STAFF_MAX_CHAIN in a row; a tag
+# resets the chain and is always answered.
+STAFF_MIN_GAP = 60
+STAFF_MAX_CHAIN = 3
 
 FOLLOWUP_RULES = (
     "Ninguém te mencionou agora. Há pouco falaste neste canal, e o campo "
@@ -45,7 +50,9 @@ STAFF_UNPROMPTED_RULES = (
     "mesmo a falar contigo, a dirigir-se a ti ou a continuar uma conversa "
     "contigo (vê recent_channel_messages). Uma provocação ou um insulto "
     "dirigido a ti (o Rekrad adora) também conta: respondes à letra, com "
-    "humor rápido e sem te ofenderes. Se a equipa estiver a falar de ti "
+    "humor rápido e sem te ofenderes, uma boca por provocação e não mais. "
+    "Se o Rekrad ou outro membro da equipa está a falar com outra pessoa, "
+    "a comentar o que disseste ou só a rir, não te metes. Se a equipa estiver a falar de ti "
     "entre si, se a pergunta for para outra pessoa da equipa, for um "
     "comentário solto, outro assunto, ou se alguém já "
     "respondeu, não respondes. Na dúvida, não respondes. Nesta tarefa o JSON "
@@ -74,9 +81,28 @@ class ActiveChannels:
         entry["partner"] = partner
         if invited:
             entry["chain"] = 0
+            entry["staff_chain"] = 0
 
     def partner(self, channel_id):
         return self._state.get(channel_id, {}).get("partner")
+
+    def staff_allowed(self, channel_id, now=None):
+        """An untagged reply in moderação is allowed: not within
+        STAFF_MIN_GAP of the last one, fewer than STAFF_MAX_CHAIN in a row."""
+        now = time.time() if now is None else now
+        entry = self._state.get(channel_id) or {}
+        return (
+            entry.get("staff_chain", 0) < STAFF_MAX_CHAIN
+            and now - entry.get("staff_at", float("-inf")) >= STAFF_MIN_GAP
+        )
+
+    def staff_replied(self, channel_id, partner=None, now=None):
+        """Poliswag answered in moderação without a tag."""
+        now = time.time() if now is None else now
+        self.spoke(channel_id, invited=False, partner=partner, now=now)
+        entry = self._state[channel_id]
+        entry["staff_at"] = now
+        entry["staff_chain"] = entry.get("staff_chain", 0) + 1
 
     def in_conversation(self, channel_id, window, now=None):
         """Poliswag spoke here within `window` seconds."""

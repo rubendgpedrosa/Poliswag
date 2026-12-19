@@ -216,6 +216,8 @@ class Mentions(commands.Cog):
     async def staff_unprompted(self, ctx, text, history):
         # The follow-up pass must not weigh this message a second time.
         self.followup_handled.add(ctx.message.id)
+        if not self.active.staff_allowed(ctx.channel.id):
+            return
         payload = {
             "text": text[:2000],
             "author": speaker_name(ctx.author),
@@ -239,7 +241,7 @@ class Mentions(commands.Cog):
         reply = safe_reply(reply)
         if reply:
             await self.respond(ctx, reply)
-            self.active.spoke(ctx.channel.id, invited=True, partner=ctx.author.id)
+            self.active.staff_replied(ctx.channel.id, partner=ctx.author.id)
 
     async def cog_load(self):
         if self.hermiswag.enabled:

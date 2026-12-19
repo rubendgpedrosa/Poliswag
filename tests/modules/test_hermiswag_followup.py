@@ -108,3 +108,24 @@ def test_env_file_updates_one_key(tmp_path):
     assert env.stat().st_mode & 0o777 == 0o600
     set_env_value("NEW_KEY", "x", env)
     assert env.read_text().endswith("NEW_KEY=x\n")
+
+
+def test_untagged_moderation_replies_are_spaced_and_capped():
+    from modules.hermiswag_followup import (
+        STAFF_MAX_CHAIN,
+        STAFF_MIN_GAP,
+        ActiveChannels,
+    )
+
+    active = ActiveChannels()
+    assert active.staff_allowed(9, now=0)
+    active.staff_replied(9, partner=1, now=0)
+    assert not active.staff_allowed(9, now=STAFF_MIN_GAP - 1)
+    t = 0
+    for _ in range(STAFF_MAX_CHAIN - 1):
+        t += STAFF_MIN_GAP
+        assert active.staff_allowed(9, now=t)
+        active.staff_replied(9, partner=1, now=t)
+    assert not active.staff_allowed(9, now=t + 10 * STAFF_MIN_GAP)
+    active.spoke(9, invited=True, partner=1, now=t + 1)  # a tag resets it
+    assert active.staff_allowed(9, now=t + STAFF_MIN_GAP)
