@@ -9,7 +9,7 @@ class LureWatcher(LoggingMixin):
         self.poliswag = poliswag
 
     async def count_active_lures(self):
-        """Current count of pokestops with an active lure right now."""
+        """Pokestops with an active lure right now; None when unknown."""
         try:
             rows = await self.poliswag.scanner_db.get_data_from_database(
                 "SELECT COUNT(*) AS active FROM pokestop "
@@ -17,5 +17,5 @@ class LureWatcher(LoggingMixin):
             )
         except Exception as e:
             self._log(f"Error counting active lures: {e}")
-            return 0
+            return None
         return rows[0]["active"] if rows else 0
