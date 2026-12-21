@@ -26,6 +26,7 @@ class TestConnectToDb:
         dc.database = "poliswag"
         assert dc.connect_to_db() is conn
         connect.assert_called_once()
+        assert "READ COMMITTED" in connect.call_args.kwargs["init_command"]
         info.assert_called_once()
 
     def test_failure_logs_and_reraises(self, mocker):

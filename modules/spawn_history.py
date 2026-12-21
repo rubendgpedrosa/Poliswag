@@ -90,6 +90,9 @@ def capture(connection):
         cursor.execute("SET SESSION time_zone = '+00:00'")
         cursor.execute("SET SESSION max_statement_time=10")
         cursor.execute("SET SESSION innodb_lock_wait_timeout=5")
+        # Under REPEATABLE READ this INSERT ... SELECT share-locks every scanner
+        # row it reads (~27k) and deadlocks Golbat's batch writes (2026-12-21).
+        cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
         connection.begin()
         cursor.execute("SELECT UNIX_TIMESTAMP() AS now_utc")
         now = int(cursor.fetchone()["now_utc"])

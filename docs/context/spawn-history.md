@@ -11,7 +11,9 @@ encounter), `spawn_history_state` (persistent start/checkpoint) and
 `spawn_history_gap` (intervals between successful polls longer than 90 seconds).
 Capture, cleanup, gap records and the checkpoint commit together. Failed
 transactions roll back and retry next poll; restart does not reset the start
-time. Capture has a 10-second statement limit and five-second lock limit. Its
+time. Capture runs under READ COMMITTED, because `INSERT ... SELECT` under
+REPEATABLE READ locks each scanner row that it reads and deadlocks Golbat's
+batch writes. Capture has a 10-second statement limit and five-second lock limit. Its
 task is separate from the main scheduler so unrelated slow steps do not delay it.
 
 ## Stored attributes

@@ -18,7 +18,7 @@
 **`account_lure`**, **`lure_lock`**, **`polisnatch_job`** — left from the lure commands removed on 2026-11-11 (migrations `004`, `038` and the lock table's); nothing reads or writes them.
 
 
-**Scanner DB** (`DB_SCANNER_NAME`) — read-only. Key table:
+**Scanner DB** (`DB_SCANNER_NAME`) — read-only. The shared connection and the spawn capture use READ COMMITTED: an `INSERT ... SELECT` from this schema must not lock Golbat's rows. A new `unit()` that copies scanner rows must set it also. Key table:
 
 `pokestop` — lat/lon, quest fields (`quest_type`, `quest_title`, `quest_target`, `quest_reward_type`, `quest_item_id`, `quest_pokemon_id`, `quest_reward_amount`) plus `alternative_quest_*` mirrors for AR quests (generated columns). A stop's area is decided by `modules/scan_areas.py` (the active registry fences), never by a longitude line.
 

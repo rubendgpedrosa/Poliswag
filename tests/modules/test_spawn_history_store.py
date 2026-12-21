@@ -116,10 +116,11 @@ class TestCapture:
             Config.DB_POLISWAG, read_timeout=15, dict_rows=True, autocommit=False
         )
         statements = [call.args[0] for call in cursor.execute.call_args_list]
-        assert statements[:3] == [
+        assert statements[:4] == [
             "SET SESSION time_zone = '+00:00'",
             "SET SESSION max_statement_time=10",
             "SET SESSION innodb_lock_wait_timeout=5",
+            "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED",
         ]
         assert "INSERT IGNORE INTO spawn_history_gap" not in " ".join(statements)
         upsert = next(

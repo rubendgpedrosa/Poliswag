@@ -67,6 +67,9 @@ class DatabaseConnector:
                 connect_timeout=5,
                 read_timeout=30,
                 write_timeout=30,
+                # INSERT ... SELECT from the scanner schema must not lock
+                # Golbat's rows. Runs again on every reconnect.
+                init_command="SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED",
             )
             logging.info("Successfully connected to the database.")
             return db
