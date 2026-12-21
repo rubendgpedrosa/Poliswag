@@ -10,7 +10,7 @@ esac
 container_id=""
 output_file="$(mktemp)"
 cleanup() {
-  if [[ -n "$container_id" ]]; then docker rm -f "$container_id" >/dev/null 2>&1 || true; fi
+  if [[ -n "$container_id" ]]; then docker rm -fv "$container_id" >/dev/null 2>&1 || true; fi
   rm -f "$output_file" "${output_file}.coverage"
 }
 trap cleanup EXIT
@@ -54,6 +54,6 @@ PY
   if ! grep -Eq '^[0-9]+ passed' "$output_file" || grep -Eiq 'skipped' "$output_file"; then
     echo "SQL suite must pass without skips" >&2; exit 1
   fi
-  docker rm -f "$container_id" >/dev/null
+  docker rm -fv "$container_id" >/dev/null
   container_id=""
 done
