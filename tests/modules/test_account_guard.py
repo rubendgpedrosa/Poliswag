@@ -1,4 +1,5 @@
 import datetime
+import sys
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -188,6 +189,19 @@ class TestTick:
         notify.assert_awaited_once()
         assert notify.await_args.kwargs["tag"] == "account_guard"
         guard._read_new_lines.assert_called_once_with(int(at(0)), at(10))
+
+
+class TestReadNewLines:
+    @pytest.mark.parametrize("window, tail", [(60, ag.TAIL_LINES), (900, "all")])
+    def test_only_a_long_window_reads_the_whole_log(self, monkeypatch, window, tail):
+        docker = MagicMock()
+        docker.errors.NotFound = KeyError
+        logs = docker.from_env.return_value.containers.get.return_value.logs
+        logs.return_value = b"one\ntwo\n"
+        monkeypatch.setitem(sys.modules, "docker", docker)
+        lines = AccountGuard(poliswag=MagicMock())._read_new_lines(1000, 1000 + window)
+        assert lines["dragonite"] == ["one", "two"]
+        assert logs.call_args.kwargs["tail"] == tail
 
 
 class TestPoolStep:
