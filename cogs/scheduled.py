@@ -826,14 +826,22 @@ class Scheduled(commands.Cog):
         transport failure retries on the next tick instead of losing a change.
         """
         count = await self.poliswag.lure_watcher.count_active_lures()
-        if count == self._last_lure_status_count:
+        if count is None or count == self._last_lure_status_count:
             return
-        await self.poliswag.change_presence(
-            activity=discord.Activity(
-                type=discord.ActivityType.watching, name=f"{count} lures active"
+        try:
+            await self.poliswag.change_presence(
+                activity=discord.Activity(
+                    type=discord.ActivityType.watching, name=f"{count} lures active"
+                )
             )
-        )
+        except ConnectionResetError:
+            return  # Discord is reconnecting: the next tick tries again
         self._last_lure_status_count = count
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        # A new gateway session starts without a presence: send it again.
+        self._last_lure_status_count = None
 
     async def _update_accounts_display(self):
         await self.poliswag.account_monitor.update_channel_accounts_stats()

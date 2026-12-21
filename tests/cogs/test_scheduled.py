@@ -1093,6 +1093,28 @@ class TestUpdateLureStatus:
         assert activity.name == "5 lures active"
         assert cog._last_lure_status_count == 5
 
+    async def test_unknown_count_keeps_the_presence(self, cog):
+        cog.poliswag.lure_watcher.count_active_lures = AsyncMock(return_value=None)
+        await cog._update_lure_status()
+        cog.poliswag.change_presence.assert_not_called()
+
+    async def test_closed_gateway_is_retried_without_a_crash(self, cog):
+        cog.poliswag.lure_watcher.count_active_lures = AsyncMock(return_value=5)
+        cog.poliswag.change_presence = AsyncMock(
+            side_effect=[ConnectionResetError("closing transport"), None]
+        )
+        await cog._update_lure_status()
+        assert cog._last_lure_status_count is None
+        await cog._update_lure_status()
+        assert cog._last_lure_status_count == 5
+
+    async def test_new_session_sends_the_presence_again(self, cog):
+        cog._last_lure_status_count = 3
+        cog.poliswag.lure_watcher.count_active_lures = AsyncMock(return_value=3)
+        await cog.on_ready()
+        await cog._update_lure_status()
+        cog.poliswag.change_presence.assert_awaited_once()
+
 
 # --- _update_accounts_display -------------------------------------------------
 

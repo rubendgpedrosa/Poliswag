@@ -50,6 +50,10 @@ FLEET_PROBLEMS, FLEET_WORKERS, FLEET_WINDOW = 5, 3, 600
 AUTH_FAILURES, AUTH_WINDOW = 20, 900
 COOLDOWN = 3600
 KEEP = max(WORKER_WINDOW, FLEET_WINDOW, AUTH_WINDOW)
+# Without a tail Docker decodes the whole log (98 MB) to find the last minute.
+# shortcut: 20k lines per window up to TAIL_WINDOW (busiest minute seen: 4k),
+# raise it if the scanner logs grow past ~10k lines a minute.
+TAIL_LINES, TAIL_WINDOW = 20000, 120
 POOL_LOW, POOL_CRITICAL, POOL_REARM = 30, 10, 40
 _POOL_RANK = {None: 0, "low": 1, "critical": 2}
 
@@ -254,11 +258,15 @@ class AccountGuard(LoggingMixin):
         import docker
 
         client = docker.from_env()
+        tail = TAIL_LINES if until - since <= TAIL_WINDOW else "all"
         out = {}
         for name in CONTAINERS:
             try:
                 raw = client.containers.get(name).logs(
-                    since=int(since), until=int(until) + 1, timestamps=True
+                    since=int(since),
+                    until=int(until) + 1,
+                    timestamps=True,
+                    tail=tail,
                 )
             except docker.errors.NotFound:
                 continue

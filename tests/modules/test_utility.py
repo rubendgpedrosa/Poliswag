@@ -18,6 +18,7 @@ import pytest
 
 from modules.config import Config
 from modules.utility import (
+    _VERSION_BODY_RE,
     LOG_BACKUP_COUNT,
     LOG_MAX_BYTES,
     VERSION_CHECK_ERROR_AFTER,
@@ -302,6 +303,13 @@ class TestReadNewErrorEntries:
         entries = util.read_new_error_entries(datetime(2026, 4, 7, 9, 0, 0))
         assert entries == ["2026-04-07 10:00:00,000 - ERROR - real one"]
 
+    def test_undecodable_bytes_do_not_lose_the_digest(self, util, tmp_path):
+        log = tmp_path / "error.log"
+        log.write_bytes(b"\x00\xff\n2026-04-07 10:00:00,000 - ERROR - real one\n")
+        util.ERROR_LOG_FILE = log
+        entries = util.read_new_error_entries(datetime(2026, 4, 7, 9, 0, 0))
+        assert entries == ["2026-04-07 10:00:00,000 - ERROR - real one"]
+
 
 class TestSendEmbedToChannel:
     async def test_sends_embed(self, util):
@@ -397,6 +405,25 @@ class TestFindQuestScanningMessage:
         channel.history = MagicMock(side_effect=RuntimeError("boom"))
         assert await util.find_quest_scanning_message(channel) is None
         util.error_logger.error.assert_called_once()
+
+
+class TestVersionBody:
+    @pytest.mark.parametrize(
+        "body, version",
+        [("\n\x070.441.2", "0.441.2"), ("\n\x080.441.10", "0.441.10")],
+    )
+    def test_the_length_byte_is_dropped(self, body, version):
+        assert _VERSION_BODY_RE.fullmatch(body).group(1) == version
+
+    @pytest.mark.parametrize("body", ["", "\n", "<html>nginx 1.25.3</html>", "503"])
+    async def test_anything_else_is_not_announced(self, util, mocker, body):
+        response = MagicMock(status=200, text=AsyncMock(return_value=body))
+        session = MagicMock()
+        session.get.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.get.return_value.__aexit__ = AsyncMock(return_value=False)
+        mocker.patch("modules.utility.get_session", return_value=session)
+        assert await util.get_new_pokemongo_version() is None
+        util.poliswag.db.execute_query_to_database.assert_not_called()
 
 
 class TestGetNewPokemongoVersion:

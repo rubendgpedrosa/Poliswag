@@ -87,7 +87,8 @@ def disposable(monkeypatch):
         pokemon_id INT, form INT, costume INT, gender INT,
         lat DOUBLE DEFAULT 39.7,lon DOUBLE DEFAULT -8.8,
         seen_type VARCHAR(32) DEFAULT 'wild',display_pokemon_id INT,is_ditto TINYINT DEFAULT 0,
-        atk_iv TINYINT,def_iv TINYINT,sta_iv TINYINT,cp INT,level INT,weather INT)""",
+        atk_iv TINYINT,def_iv TINYINT,sta_iv TINYINT,cp INT,level INT,weather INT,
+        updated BIGINT DEFAULT 4102444800)""",
         database="spawn_scanner_disposable",
     )
     sql(
@@ -167,6 +168,23 @@ def test_captures_all_spawns_without_players_and_deduplicates(disposable):
     assert rows[0]["encounter_id"] == "18446744073709551614"
     assert rows[0]["first_captured_at"] == disposable["now"] - 30
     assert rows[0]["last_captured_at"] == disposable["now"]
+
+
+def test_capture_leaves_the_scanner_rows_unlocked(disposable):
+    """Golbat must be able to write a row the open capture has just read."""
+    add_spawn(disposable)
+
+    def capture_then_scanner_write(connection):
+        spawn_history.capture(connection)
+        scanner = root("spawn_scanner_disposable")
+        try:
+            with scanner.cursor() as cursor:
+                cursor.execute("SET SESSION innodb_lock_wait_timeout=1")
+                return cursor.execute("UPDATE pokemon SET cp=777")
+        finally:
+            scanner.close()
+
+    assert unit(capture_then_scanner_write) == 1
 
 
 def test_late_ivs_and_metadata_preserve_first_captured_odds(disposable):

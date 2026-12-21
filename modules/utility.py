@@ -13,6 +13,9 @@ from modules.config import Config
 from modules.http_client import get_session
 
 _LOG_LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - \w+ - ")
+# Niantic answers "\n", a length byte, then the version. Anything else (an error
+# page, an empty body) must not be announced as a forced update.
+_VERSION_BODY_RE = re.compile(r"[\x00-\x20]*(\d+(?:\.\d+)+)[\x00-\x20]*")
 
 # Match the size/count already used for the Docker json-file log driver in
 # docker-compose.prod.yaml, so both layers cap out around the same footprint.
@@ -139,7 +142,13 @@ class Utility:
                 self._version_check_streak.reset()
                 if response.status != 200:
                     return None
-                retrieved_version = (await response.text()).strip().replace("\x07", "")
+                match = _VERSION_BODY_RE.fullmatch(await response.text())
+                if match is None:
+                    self.log_to_file(
+                        "Pokemon version check: the answer is not a version", "WARNING"
+                    )
+                    return None
+                retrieved_version = match.group(1)
         except _VERSION_CHECK_NETWORK_ERRORS as e:
             self._log_version_check_failure(e)
             return None
@@ -198,7 +207,7 @@ class Utility:
         two checks — acceptable for a daily low-volume summary.
         """
         try:
-            with open(self.ERROR_LOG_FILE, "r") as file:
+            with open(self.ERROR_LOG_FILE, "r", errors="replace") as file:
                 lines = file.readlines()
         except OSError as e:
             self.log_to_file(f"Error reading error log file: {e}", "ERROR")

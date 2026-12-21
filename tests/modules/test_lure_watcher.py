@@ -25,9 +25,9 @@ class TestCountActiveLures:
         watcher.poliswag.scanner_db.get_data_from_database.return_value = []
         assert await watcher.count_active_lures() == 0
 
-    async def test_db_error_is_logged_and_returns_zero(self, watcher):
+    async def test_db_error_is_logged_and_returns_none(self, watcher):
         watcher.poliswag.scanner_db.get_data_from_database.side_effect = RuntimeError(
             "db down"
         )
-        assert await watcher.count_active_lures() == 0
+        assert await watcher.count_active_lures() is None
         watcher.poliswag.utility.log_to_file.assert_called_once()
