@@ -6,13 +6,16 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from scripts import dm_owner
 
+# One batch at a time: each one reads and writes the state files.
+_STATE_LOCK = threading.Lock()
 MAX_BODY = 256 * 1024
 MAX_STATE = 10000
 RETENTION = 30 * 86400
@@ -184,7 +187,7 @@ def process_alerts(payload, *, send, state_path=STATE_PATH, now=None, edit=None)
     (owner, 2026-11-15) when ``send`` returned a message reference and
     ``edit`` is given; otherwise each change goes out as a new message.
     ValueError means a rejected request; other exceptions mean retryable failure.
-    The HTTP server serializes requests to avoid concurrent state updates.
+    The HTTP handler calls it under a lock to avoid concurrent state updates.
     """
     alerts = [
         alert
@@ -297,6 +300,8 @@ def make_handler(
     token, allowed_ip, *, send=send_discord, state_path=STATE_PATH, edit=edit_discord
 ):
     class Handler(BaseHTTPRequestHandler):
+        timeout = 15  # also for a connection that never sends its request
+
         def log_message(self, *_args):
             pass  # Never log attacker-controlled paths, payloads, or credentials.
 
@@ -306,7 +311,6 @@ def make_handler(
             self.end_headers()
 
         def do_POST(self):
-            self.connection.settimeout(15)
             if self.path != "/alerts":
                 return self.reply(404)
             if self.client_address[0] != allowed_ip:
@@ -334,7 +338,8 @@ def make_handler(
             except OSError:
                 return self.reply(408)
             try:
-                process_alerts(payload, send=send, state_path=state_path, edit=edit)
+                with _STATE_LOCK:
+                    process_alerts(payload, send=send, state_path=state_path, edit=edit)
             except Exception:
                 logging.error("Monitoring relay delivery/state failure; retry required")
                 return self.reply(503)
@@ -347,7 +352,8 @@ def main():
     token = os.environ.get("MONITORING_RELAY_TOKEN", "")
     if len(token) < 32:
         raise SystemExit("MONITORING_RELAY_TOKEN must contain at least 32 characters")
-    server = HTTPServer(
+    # Threads: one idle connection must not stop the alerts behind it.
+    server = ThreadingHTTPServer(
         (
             os.environ.get("MONITORING_RELAY_BIND", "192.168.1.253"),
             int(os.environ.get("MONITORING_RELAY_PORT", "8990")),
