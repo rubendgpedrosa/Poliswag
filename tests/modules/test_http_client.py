@@ -15,6 +15,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
+import pytest
 
 from modules import http_client
 
@@ -290,18 +291,24 @@ class TestHttpBranchFailures:
         assert result is None
         assert "HTTP error" in log.call_args.args[0]
 
-    async def test_generic_exception_returns_none(self, mocker):
+    @pytest.mark.parametrize(
+        ("error", "shown"),
+        [(RuntimeError("boom"), "boom"), (TimeoutError(), "Timeout")],
+    )
+    async def test_generic_exception_returns_none(self, mocker, error, shown):
         mocker.patch.object(http_client.Config, "IS_PRODUCTION", True)
         mocker.patch.object(
             http_client.Config,
             "ENDPOINTS",
             {"scanner_status": "https://example.invalid/status"},
         )
-        _install_aiohttp_mock(mocker, raise_exc=RuntimeError("boom"))
+        _install_aiohttp_mock(mocker, raise_exc=error)
         log = MagicMock()
         result = await http_client.fetch_data("scanner_status", log_fn=log)
         assert result is None
-        assert "Error fetching data" in log.call_args.args[0]
+        assert f"Error fetching data from scanner_status: {shown}" in (
+            log.call_args.args[0]
+        )
 
 
 class TestLogFnOptional:

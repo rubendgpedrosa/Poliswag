@@ -68,7 +68,14 @@ class TestRunStep:
         assert step.failures == 1
         assert step.last_error == "RuntimeError: boom"
         assert _levels(log) == ["CRASH"]
+        first_line = log.call_args.args[0].splitlines()[0]
+        assert first_line == "Scheduler step boom failed: RuntimeError: boom"
         assert "CRASH" in capsys.readouterr().out
+
+    async def test_a_timeout_does_not_log_an_empty_first_line(self, runner, log):
+        await runner.run_step(Step("slow", AsyncMock(side_effect=TimeoutError())))
+        first_line = log.call_args.args[0].splitlines()[0]
+        assert first_line == "Scheduler step slow failed: TimeoutError"
 
     async def test_a_later_success_clears_the_error(self, runner):
         run = AsyncMock(side_effect=[RuntimeError("boom"), None])

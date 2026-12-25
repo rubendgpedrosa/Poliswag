@@ -18,6 +18,8 @@ import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from modules.utility import describe_error
+
 # How long a loop waits for a step unless the step says otherwise: one pass.
 DEFAULT_BUDGET = 60
 # A step due "every 300 s" on a 60 s loop is offered at 0, 60, ... 300 s, give
@@ -154,7 +156,13 @@ class StepRunner:
             step.last_error = f"{type(error).__name__}: {error}"[:200]
             print("CRASH ---", error)
             traceback.print_exc()
-            self._log(f"{error}\n{traceback.format_exc()}", "CRASH")
+            # The daily digest shows the first line only, and a timeout has an
+            # empty message.
+            self._log(
+                f"Scheduler step {step.name} failed: {describe_error(error)}\n"
+                f"{traceback.format_exc()}",
+                "CRASH",
+            )
         finally:
             elapsed = self._monotonic() - started
             step.last_duration = elapsed
