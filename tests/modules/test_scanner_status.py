@@ -1364,6 +1364,31 @@ class TestMapDiscordAlerts:
         await scanner_status.trigger_all_down_action()
         assert discord_alert.await_count == 3
 
+    async def test_a_dead_scanner_database_alerts_once_after_five_minutes(
+        self, scanner_status, mocker
+    ):
+        _, discord_alert = self._setup(scanner_status, mocker)
+        mocker.patch.object(
+            scanner_status, "get_voice_channel", new=AsyncMock(return_value=None)
+        )
+        mocker.patch.object(
+            scanner_status, "_get_seconds_since_last_pokemon", return_value=None
+        )
+        clock = mocker.patch("modules.scanner_status.time.time")
+        for minute in range(0, 121):
+            clock.return_value = 1_000_000 + minute * 60
+            await scanner_status.rename_voice_channels(_ws(0, 0))
+            assert discord_alert.await_count == (1 if minute >= 5 else 0)
+        text = discord_alert.call_args.args[1]
+        assert "Não consigo ler a base de dados do scanner há 5 min." in text
+        assert "telemóvel" not in text
+
+        mocker.patch.object(
+            scanner_status, "_get_seconds_since_last_pokemon", return_value=5
+        )
+        await scanner_status.rename_voice_channels(_ws(0, 0))
+        assert discord_alert.call_args.kwargs["title"] == "Mapa recuperado"
+
     async def test_an_unknown_phone_state_does_not_blame_the_phone(
         self, scanner_status, mocker
     ):

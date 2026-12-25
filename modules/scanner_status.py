@@ -59,6 +59,9 @@ class ScannerStatus(LoggingMixin):
         # 5 min without one new Pokémon row (owner, 2026-11-15: 10 was too slow;
         # with the fleet scanning, rows land every few seconds).
         self.STALE_POKEMON_THRESHOLD = 300
+        # Since when the scanner database gives no answer to that question
+        # (None: it answers). The same 5 min of silence raise the same alert.
+        self._pokemon_unknown_since: float | None = None
 
         # Quest-scan completion is detected by a plateau in the valid-quest count:
         # once the count stops growing for PLATEAU_TICKS consecutive minute-checks
@@ -118,11 +121,14 @@ class ScannerStatus(LoggingMixin):
         # Webhook fires only when pokemon data has gone stale — worker count
         # alone is not a reliable signal (workers can appear "running" but stuck).
         seconds_since_pokemon = await self._get_seconds_since_last_pokemon()
-        pokemon_stale = (
-            seconds_since_pokemon is not None
-            and seconds_since_pokemon >= self.STALE_POKEMON_THRESHOLD
-        )
-        if pokemon_stale:
+        now = time.time()
+        if seconds_since_pokemon is not None:
+            self._pokemon_unknown_since = None
+            silence = seconds_since_pokemon
+        else:
+            self._pokemon_unknown_since = self._pokemon_unknown_since or now
+            silence = now - self._pokemon_unknown_since
+        if silence >= self.STALE_POKEMON_THRESHOLD:
             await self.trigger_all_down_action()
         elif self.map_down_alerted and seconds_since_pokemon is not None:
             await self.trigger_map_restored_action(seconds_since_pokemon)
@@ -387,7 +393,14 @@ class ScannerStatus(LoggingMixin):
                         self._log(f"Error sending all-down dashboard update: {e}")
                     if not self._map_down_discord_sent:
                         try:
-                            if device_status is False:
+                            silence = seconds_ago
+                            lead = "Nenhum Pokémon novo na base de dados do scanner há"
+                            if seconds_ago is None:
+                                since = self._pokemon_unknown_since or current_time
+                                silence = int(current_time - since)
+                                lead = "Não consigo ler a base de dados do scanner há"
+                                cause = "Não sei se o mapa está a receber dados."
+                            elif device_status is False:
                                 cause = (
                                     "O telemóvel do scanner não está ligado ao "
                                     "Rotom (desligado, sem rede ou sem o PoliSnatch)."
@@ -401,8 +414,7 @@ class ScannerStatus(LoggingMixin):
                                 cause = "Não consegui ver o estado do telemóvel."
                             self._map_down_discord_sent = await notify_owner(
                                 self.poliswag,
-                                "Nenhum Pokémon novo na base de dados do scanner "
-                                f"há {max(5, (seconds_ago or 0) // 60)} min.\n"
+                                f"{lead} {max(5, silence // 60)} min.\n"
                                 f"{cause}\nEsta mensagem muda quando o mapa "
                                 "voltar a receber dados.",
                                 title="Mapa sem dados",
