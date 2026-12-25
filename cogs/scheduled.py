@@ -725,9 +725,6 @@ class Scheduled(commands.Cog):
                 ),
                 footer=f"{datetime.datetime.now().strftime('%d/%m/%Y às %H:%M')}",
             )
-            await self.poliswag.quest_search.check_tracked(
-                self.poliswag.CONVIVIO_CHANNEL
-            )
             await self.poliswag.quest_exporter.export()
             self._last_quest_export = datetime.datetime.now()
             await self.poliswag.scanner_manager.update_quest_scanning_state()
@@ -735,6 +732,16 @@ class Scheduled(commands.Cog):
                 {key: data["scanned"] for key, data in progress.items()}
             )
             self._last_progress_embed_state = None
+            # Posted only after the scan is saved as done, or a failure above
+            # would repeat the public post every minute.
+            try:
+                await self.poliswag.quest_search.check_tracked(
+                    self.poliswag.CONVIVIO_CHANNEL
+                )
+            except Exception as e:
+                self.poliswag.utility.log_to_file(
+                    f"Tracked quests post failed: {e}", "ERROR"
+                )
         else:
             state = tuple(data["scanned"] for data in progress.values())
             if (

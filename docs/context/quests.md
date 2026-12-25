@@ -20,7 +20,7 @@ Source: `modules/quest_search.py`, `modules/quest_exporter.py`, `modules/quest_m
 
 ## Tracked quests (`!track` family)
 - `tracked_quest_reward` holds `target` substrings via `modules/tracker_store.py`. `!track`, `!untrack`, `!untrackall`, `!tracklist`, `!tracked` are mod-only (`cogs/tracker.py` `cog_check`).
-- After each completed scan, `scheduled.py` (`_check_quest_scan_progress`) runs `check_tracked` into `CONVIVIO_CHANNEL`; `!tracked` runs the same on demand. It searches every tracked term in every active registry area and posts embeds for each area with the same groups.
+- After each completed scan, `scheduled.py` (`_check_quest_scan_progress`) exports `quests.json`, saves the scan as done and then runs `check_tracked` into `CONVIVIO_CHANNEL`, so a failed export never repeats the post. A failed post is logged as ERROR and is not sent again; `!tracked` sends it to the channel of the command. With no tracked quest found, nothing is posted. It searches every tracked term in every active registry area and posts embeds for each area with the same groups.
 
 ## `quests.json` export (the site's contract)
 - `QuestExporter.export(force=False)` writes `Config.QUEST_JSON_OUTPUT` (default `/pogo-public/quests.json`) plus `quests-meta.json` beside it. Triggered when a scan completes, every 30 min as a safety net, and by `!exportquests`.

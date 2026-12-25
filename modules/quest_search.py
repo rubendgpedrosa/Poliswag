@@ -616,7 +616,6 @@ class QuestSearch:
         areas = scan_areas.active_areas()
         found_by_area = {row["area_key"]: [] for row in areas}
 
-        await channel.send(embed=status_embed("Resultados do scan de quests de hoje"))
         for tracked_quest_data in tracked_quests:
             search_keyword = tracked_quest_data["target"]
             for row in areas:
@@ -634,6 +633,7 @@ class QuestSearch:
 
         from modules.embeds import build_tracked_summary_embeds
 
+        await channel.send(embed=status_embed("Resultados do scan de quests de hoje"))
         for row in areas:
             found = found_by_area[row["area_key"]]
             if not found:

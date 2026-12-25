@@ -1030,8 +1030,7 @@ class TestCheckTracked:
         channel = MagicMock()
         channel.send = AsyncMock()
         await qs.check_tracked(channel)
-        # Header was sent, but no summary embeds.
-        assert channel.send.await_count == 1
+        channel.send.assert_not_awaited()
         log_msgs = [c.args[0] for c in qs.poliswag.utility.log_to_file.call_args_list]
         assert any("Nenhuma quest" in m for m in log_msgs)
 
@@ -1081,6 +1080,7 @@ class TestCheckTracked:
         channel.send = AsyncMock()
         await qs.check_tracked(channel)
         # Header send plus two summary invocations (leiria + marinha).
+        channel.send.assert_awaited_once()
         assert build_summary.await_count == 2
 
 

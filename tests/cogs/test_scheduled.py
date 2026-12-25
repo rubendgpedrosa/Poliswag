@@ -865,6 +865,28 @@ class TestCheckQuestScanProgress:
         cog.poliswag.quest_exporter.export.assert_awaited_once()
         cog.poliswag.scanner_manager.update_quest_scanning_state.assert_called_once()
 
+    async def test_failed_export_posts_no_tracked_quests(self, cog):
+        cog.poliswag.quest_scanning_message = MagicMock(edit=AsyncMock())
+        cog.poliswag.scanner_status.is_quest_scanning_complete.return_value = (
+            quest_progress((10, 10, 100.0), (8, 8, 100.0), completed=True)
+        )
+        cog.poliswag.quest_exporter.export.side_effect = OSError("disk full")
+        with pytest.raises(OSError):
+            await cog._check_quest_scan_progress()
+        cog.poliswag.quest_search.check_tracked.assert_not_awaited()
+
+    async def test_failed_tracked_post_still_ends_the_scan(self, cog):
+        cog.poliswag.quest_scanning_message = MagicMock(edit=AsyncMock())
+        cog.poliswag.scanner_status.is_quest_scanning_complete.return_value = (
+            quest_progress((10, 10, 100.0), (8, 8, 100.0), completed=True)
+        )
+        cog.poliswag.quest_search.check_tracked.side_effect = OSError("Discord")
+        await cog._check_quest_scan_progress()
+        cog.poliswag.scanner_manager.update_quest_scanning_state.assert_awaited_once()
+        embed = cog.poliswag.quest_scanning_message.edit.call_args.kwargs["embed"]
+        assert "CONCLUÍDO" in embed.title
+        assert cog.poliswag.utility.log_to_file.call_args.args[1] == "ERROR"
+
     async def test_done_embed_has_one_line_per_active_registry_area(self, cog):
         from modules import scan_areas
 
