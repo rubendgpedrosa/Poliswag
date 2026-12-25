@@ -40,6 +40,7 @@ from modules.hundo_alerts import (
 )
 from modules.hundo_confirmation import _CLAIM, _FINISH, claim, finish
 from modules.migrations import split_statements
+from modules.shiny_store import ShinyStore
 
 # The conftest patches pymysql.connect for every test; keep the real one.
 _REAL_CONNECT = pymysql.connect
@@ -87,6 +88,15 @@ def _handle(schema):
     handle = DatabaseConnector.__new__(DatabaseConnector)
     handle.database = schema
     return handle
+
+
+def _reader(schema):
+    """A stand-in for a handle's single reads (the store takes nothing else)."""
+
+    async def read(sql, params=None):
+        return _run(sql, params, schema)[1]
+
+    return SimpleNamespace(get_data_from_database=read)
 
 
 def _alerts():
@@ -224,11 +234,12 @@ def add_names(*tiles):
         )
 
 
-def tick_off(discord_id, pokemon_id, form_id):
+def tick_off(discord_id, pokemon_id, form_id, costume_id=0, category="hundo"):
     _run(
-        "INSERT INTO collection_entry (discord_id, category, pokemon_id, form_id)"
-        " VALUES (%s, 'hundo', %s, %s)",
-        (discord_id, pokemon_id, form_id),
+        "INSERT INTO collection_entry"
+        " (discord_id, category, pokemon_id, form_id, costume_id)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        (discord_id, category, pokemon_id, form_id, costume_id),
         "pogoleiria",
     )
 
@@ -357,6 +368,34 @@ def test_missing_tiles_follow_ticks_forms_and_costumes(show_costumes, expected):
     assert [(r["pokemon_id"], r["form"]) for r in got] == expected
     assert all(r["profile_no"] == 2 and r["min_iv"] == 100 for r in got)
     assert all(r["override_areas"] == areas_json("leiria,marinha") for r in got)
+
+
+def test_a_costume_tick_leaves_the_ordinary_pokemon_missing():
+    _migrate()
+    add_player(1)
+    activate(1)
+    add_names((1, 0, 0))
+    tick_off(1, 1, 0, costume_id=11)
+    assert run(_alerts()._sync_player(settings(1), {1: 163}, 2))
+    assert [(r["pokemon_id"], r["form"]) for r in rules(1)] == [(1, 163)]
+    before = settings(1)
+    _run("UPDATE collection_entry SET costume_id = 0", database="pogoleiria")
+    # The change marker sees the swap, so the rules are built again.
+    assert hundo_alerts._signature(before, 1, None) != hundo_alerts._signature(
+        settings(1), 1, None
+    )
+
+
+def test_an_owned_shiny_costume_is_not_the_ordinary_shiny():
+    add_player(1)
+    add_names((1, 0, 0))
+    tick_off(1, 1, 0, costume_id=11, category="shiny")
+    store = ShinyStore(_reader("poliswag"))
+    assert not run(store.owns_shiny(1, 1, 163))
+    assert not run(store.owns_shiny(1, 1, 163, 14))
+    assert run(store.owns_shiny(1, 1, 163, 11))
+    tick_off(1, 1, 0, category="shiny")
+    assert run(store.owns_shiny(1, 1, 163, 14))
 
 
 @pytest.mark.parametrize(

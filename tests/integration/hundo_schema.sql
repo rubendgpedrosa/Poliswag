@@ -1,6 +1,7 @@
 -- Live DDL (mariadb-dump --no-data, 2026-09-24) of every table the 100IV
 -- alerts SQL touches, before migration 014. Loaded into a disposable server
 -- by test_hundo_alerts_sql.py; never run against the live database.
+-- collection_entry.costume_id came later, with the site's migration 021.
 
 CREATE DATABASE pogoleiria;
 USE pogoleiria;
@@ -30,8 +31,9 @@ CREATE TABLE `collection_entry` (
   `pokemon_id` smallint(5) unsigned NOT NULL,
   `form_id` int(10) unsigned NOT NULL DEFAULT 0,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  PRIMARY KEY (`discord_id`,`category`,`pokemon_id`,`form_id`),
-  KEY `idx_tile` (`category`,`pokemon_id`,`form_id`),
+  `costume_id` smallint(5) unsigned NOT NULL DEFAULT 0,
+  PRIMARY KEY (`discord_id`,`category`,`pokemon_id`,`form_id`,`costume_id`),
+  KEY `idx_tile` (`category`,`pokemon_id`,`form_id`,`costume_id`),
   CONSTRAINT `fk_collection_entry_player` FOREIGN KEY (`discord_id`) REFERENCES `trade_player` (`discord_id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 

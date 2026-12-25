@@ -260,17 +260,19 @@ class ShinyStore:
         )
         return inserted == 1
 
-    async def owns_shiny(self, discord_id, pokemon_id, form_id):
+    async def owns_shiny(self, discord_id, pokemon_id, form_id, costume_id=0):
         """An owned Shiny suppresses an alert, with scanner forms filed as in
         the Pokédex: an ordinary form unknown to pokemon_name falls back to 0.
+        A Shiny in another costume is another tile and does not count.
         Read at delivery time so a newly marked catch stops the next alert."""
         rows = await self.db.get_data_from_database(
             f"SELECT 1 AS owned FROM {Config.DB_POGOLEIRIA}.collection_entry c "
             "WHERE c.discord_id = %s AND c.category = 'shiny' AND c.pokemon_id = %s "
             "AND c.form_id = COALESCE((SELECT n.form_id FROM pokemon_name n "
             "WHERE n.pokemon_id = %s AND n.form_id IN (%s, 0) "
-            "ORDER BY n.form_id DESC LIMIT 1), 0) LIMIT 1",
-            params=(discord_id, pokemon_id, pokemon_id, form_id),
+            "ORDER BY n.form_id DESC LIMIT 1), 0) "
+            "AND c.costume_id IN (0, %s) LIMIT 1",
+            params=(discord_id, pokemon_id, pokemon_id, form_id, costume_id),
         )
         return bool(rows)
 

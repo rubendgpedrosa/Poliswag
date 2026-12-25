@@ -301,8 +301,8 @@ SELECT p.discord_id, COALESCE(NULLIF(p.trainer_name, ''), p.display_name) AS dis
 FROM trade_player p
 LEFT JOIN (
     SELECT discord_id, COUNT(*) AS ticks, MAX(created_at) AS ticked_at,
-           BIT_XOR(CAST(CONV(SUBSTRING(SHA2(CONCAT(pokemon_id, ':', form_id), 256),
-                                     1, 16), 16, 10) AS UNSIGNED)) AS fingerprint
+           BIT_XOR(CAST(CONV(SUBSTRING(SHA2(CONCAT(pokemon_id, ':', form_id, ':', costume_id),
+                                          256), 1, 16), 16, 10) AS UNSIGNED)) AS fingerprint
     FROM collection_entry WHERE category = 'hundo' GROUP BY discord_id
 ) t ON t.discord_id = p.discord_id
 WHERE p.hundo_dms = 1 OR p.hundo_settings_revision > 0
@@ -320,7 +320,7 @@ SELECT pn.pokemon_id, pn.form_id
 FROM poliswag.pokemon_name pn
 LEFT JOIN pogoleiria.collection_entry ce ON ce.discord_id = %s
   AND ce.category = 'hundo' AND ce.pokemon_id = pn.pokemon_id
-  AND ce.form_id = pn.form_id
+  AND ce.form_id = pn.form_id AND ce.costume_id = 0
 WHERE pn.pokemon_id > 0 AND ce.discord_id IS NULL
   AND (pn.is_costume = 0 OR %s = 1)
 """

@@ -391,7 +391,10 @@ class ShinyAlerts:
             not spawn.get("predicted_background")
             and not recipient.get("shiny_notify_all")
             and await self.store.owns_shiny(
-                discord_id, spawn["pokemon_id"], spawn["form_id"]
+                discord_id,
+                spawn["pokemon_id"],
+                spawn["form_id"],
+                spawn.get("costume") or 0,
             )
         )
         if not wants_alert(recipient, spawn, owned):

@@ -363,7 +363,7 @@ class TestOwnedShinies:
         with_spawns(alerts, [spawn()])
         alerts.store.owns_shiny.return_value = True
         await alerts.tick()
-        alerts.store.owns_shiny.assert_awaited_once_with(OWNER, 25, 0)
+        alerts.store.owns_shiny.assert_awaited_once_with(OWNER, 25, 0, 0)
         alerts.store.record_alert.assert_not_awaited()
         alerts.poliswag.poracle.test_pokemon.assert_not_awaited()
         alerts.user.send.assert_not_awaited()
