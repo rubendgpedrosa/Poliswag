@@ -422,6 +422,14 @@ async def test_several_winners_are_told_in_the_plural():
     assert "Ganhaste o sorteio" in text and "Vais receber o prémio" in text
 
 
+def test_only_mods_use_the_commands():
+    cog, bot, _, _ = _cog([])
+    ctx = SimpleNamespace(bot=bot, author=_user(MOD))
+    assert cog.cog_check(ctx)
+    ctx.author = _user(12345)
+    assert not cog.cog_check(ctx)
+
+
 async def test_a_published_giveaway_is_not_registered_again():
     ctx = MagicMock()
     ctx.send = AsyncMock()

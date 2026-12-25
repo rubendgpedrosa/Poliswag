@@ -26,7 +26,7 @@ from types import SimpleNamespace
 import pymysql
 import pytest
 
-from modules import giveaways, hundo_alerts
+from modules import giveaways, hundo_alerts, trade_digest, trade_dm
 from modules.config import Config
 from modules.database_connector import DatabaseConnector
 from modules.hundo_alerts import (
@@ -136,13 +136,18 @@ def _run(sql, params=None, database=None):
         db.close()
 
 
-def _migrate():
-    for migration in _MIGRATIONS:
+def _migrate(migrations=_MIGRATIONS):
+    for migration in migrations:
         for statement in split_statements(migration.read_text()):
             # 040 also creates scan_area and widens shiny_link, both in
             # poliswag; qualified statements (pogoleiria.trade_player) are
             # unaffected by the default schema.
             _run(statement, database="poliswag")
+
+
+def _migrations(*numbers):
+    folder = Path(__file__).parents[2] / "migrations"
+    return [path for n in numbers for path in folder.glob(f"{n}_*.sql")]
 
 
 @pytest.fixture(autouse=True)
@@ -398,14 +403,8 @@ def test_an_owned_shiny_costume_is_not_the_ordinary_shiny():
     assert run(store.owns_shiny(1, 1, 163, 14))
 
 
-def _giveaway_table():
-    for path in sorted((Path(__file__).parents[2] / "migrations").glob("*giveaway*")):
-        for statement in split_statements(path.read_text()):
-            _run(statement, database="poliswag")
-
-
 def test_a_giveaway_with_twenty_winners_can_be_published():
-    _giveaway_table()
+    _migrate(_migrations("042", "043", "044", "058"))
     winners = giveaways.dump([10**18 + i for i in range(20)])
     _run(
         "INSERT INTO giveaway (message_id, channel_id, guild_id, emoji, draw_at,"
@@ -424,7 +423,7 @@ def test_a_giveaway_with_twenty_winners_can_be_published():
 
 
 def test_only_an_unsent_review_older_than_a_minute_is_sent_again():
-    _giveaway_table()
+    _migrate(_migrations("042", "043", "044", "058"))
     _run(
         "INSERT INTO giveaway (message_id, channel_id, guild_id, emoji, draw_at,"
         " created_by, status, awaiting_review, review_message_id, drawn_at) VALUES"
@@ -436,6 +435,116 @@ def test_only_an_unsent_review_older_than_a_minute_is_sent_again():
     )
     rows = _run(giveaways.UNSENT_REVIEWS_SQL, database="poliswag")[1]
     assert [row["message_id"] for row in rows] == [1]
+
+
+HOLDER, RECIPIENT = 1, 2
+RATTATA, DITTO = (19, 45), (132, 0)
+
+
+def _mutual_trade():
+    """The holder has a new Rattata the recipient misses; the recipient has an
+    older Ditto the holder misses."""
+    _migrate(_migrations("035"))
+    add_names((*RATTATA, 0), (*DITTO, 0))
+    for discord_id, tile, created_at in (
+        (HOLDER, RATTATA, "2026-11-02"),
+        (RECIPIENT, DITTO, "2026-10-01"),
+    ):
+        add_player(discord_id)
+        _run(
+            "INSERT INTO trade_entry (discord_id, list, category, pokemon_id,"
+            " form_id, created_at) VALUES (%s, 'have', 'hundo', %s, %s, %s)",
+            (discord_id, *tile, created_at),
+            "pogoleiria",
+        )
+
+
+@pytest.mark.parametrize(
+    "change, told",
+    [
+        (None, [(HOLDER, RECIPIENT)]),
+        ("UPDATE trade_player SET trade_dms = 0 WHERE discord_id = 2", []),
+        ("UPDATE trade_player SET left_at = NOW() WHERE discord_id = 2", []),
+        ("UPDATE trade_player SET left_at = NOW() WHERE discord_id = 1", []),
+        # The recipient already has the Rattata; the holder already has the Ditto.
+        (
+            "INSERT INTO collection_entry (discord_id, category, pokemon_id, form_id)"
+            " VALUES (2, 'hundo', 19, 45)",
+            [],
+        ),
+        (
+            "INSERT INTO collection_entry (discord_id, category, pokemon_id, form_id)"
+            " VALUES (1, 'hundo', 132, 0)",
+            [],
+        ),
+        (
+            "INSERT INTO trade_dm_notice (recipient_id, holder_id, pokemon_id,"
+            " form_id, category) VALUES (2, 1, 19, 45, 'hundo')",
+            [],
+        ),
+    ],
+)
+def test_who_gets_a_trade_dm(change, told):
+    _mutual_trade()
+    if change:
+        _run(change, database="pogoleiria")
+    window = ("2026-11-01", "2026-11-30")
+    rows = _run(trade_dm._NEW_MUTUALS_SQL, window, "pogoleiria")[1]
+    assert [(row["holder_id"], row["recipient_id"]) for row in rows] == told
+
+
+def test_the_trade_digest_leaves_out_players_who_left():
+    _mutual_trade()
+    _run(
+        "INSERT INTO trade_entry (discord_id, list, category, pokemon_id, form_id,"
+        " created_at) VALUES (2, 'want', 'hundo', 19, 45, '2026-11-03')",
+        database="pogoleiria",
+    )
+
+    def digest():
+        window = ("2026-11-01", "2026-11-30")
+        rows = _run(trade_digest._ROWS_SQL, window, "pogoleiria")[1]
+        return [(row["discord_id"], row["matched"]) for row in rows]
+
+    assert digest() == [(HOLDER, 1), (RECIPIENT, 1)]
+    _run(
+        "UPDATE trade_player SET left_at = NOW() WHERE discord_id = 2",
+        database="pogoleiria",
+    )
+    # Not listed, and no longer the "já tem par" of the one who stays.
+    assert digest() == [(HOLDER, 0)]
+
+
+def test_shiny_alerts_leave_out_players_who_left():
+    _run("DROP TABLE shiny_link", database="poliswag")
+    _run("CREATE TABLE poliswag (id INT)", database="poliswag")
+    _migrate(
+        _migrations(
+            "014", "017", "018", "020", "022", "024", "026", "027", "029", "040"
+        )
+    )
+    for discord_id in (1, 2):
+        add_player(discord_id, shiny_map=1)
+        _run(
+            "INSERT INTO shiny_link (discord_id, discord_name, player_id, status,"
+            " requested_at) VALUES (%s, 'x', 'p', 'linked', NOW())",
+            (discord_id,),
+            "poliswag",
+        )
+    store = ShinyStore(_reader("poliswag"))
+
+    def told():
+        return (
+            sorted(row["discord_id"] for row in run(store.recipients([1, 2]))),
+            [run(store.notifications_enabled(n)) for n in (1, 2)],
+        )
+
+    assert told() == ([1, 2], [True, True])
+    _run(
+        "UPDATE trade_player SET left_at = NOW() WHERE discord_id = 2",
+        database="pogoleiria",
+    )
+    assert told() == ([1], [True, False])
 
 
 @pytest.mark.parametrize(

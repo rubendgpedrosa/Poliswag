@@ -36,6 +36,33 @@ CREATE TABLE `collection_entry` (
   KEY `idx_tile` (`category`,`pokemon_id`,`form_id`,`costume_id`),
   CONSTRAINT `fk_collection_entry_player` FOREIGN KEY (`discord_id`) REFERENCES `trade_player` (`discord_id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+-- trade_entry and trade_dm_notice: live DDL, 2026-12-24.
+CREATE TABLE `trade_entry` (
+  `discord_id` bigint(20) unsigned NOT NULL,
+  `list` enum('have','want') NOT NULL,
+  `category` enum('normal','hundo','lucky','shiny','xxl','xxs') NOT NULL,
+  `pokemon_id` smallint(5) unsigned NOT NULL,
+  `form_id` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `trade_for_category` enum('normal','hundo','lucky','shiny','xxl','xxs') DEFAULT NULL,
+  `trade_for_pokemon_id` smallint(5) unsigned DEFAULT NULL,
+  `trade_for_form_id` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `costume_id` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `trade_for_costume_id` smallint(5) unsigned NOT NULL DEFAULT 0,
+  PRIMARY KEY (`discord_id`,`list`,`category`,`pokemon_id`,`form_id`,`costume_id`),
+  KEY `idx_lookup` (`list`,`category`,`pokemon_id`,`form_id`,`costume_id`),
+  CONSTRAINT `fk_trade_entry_player` FOREIGN KEY (`discord_id`) REFERENCES `trade_player` (`discord_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+CREATE TABLE `trade_dm_notice` (
+  `recipient_id` bigint(20) unsigned NOT NULL,
+  `holder_id` bigint(20) unsigned NOT NULL,
+  `pokemon_id` smallint(5) unsigned NOT NULL,
+  `form_id` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `category` enum('normal','hundo','lucky','shiny','xxl','xxs') NOT NULL,
+  `sent_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `costume_id` smallint(5) unsigned NOT NULL DEFAULT 0,
+  PRIMARY KEY (`recipient_id`,`holder_id`,`pokemon_id`,`form_id`,`costume_id`,`category`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE DATABASE poliswag;
 USE poliswag;
