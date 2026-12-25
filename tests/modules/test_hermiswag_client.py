@@ -59,6 +59,14 @@ async def test_model_falls_back_to_the_worker_when_hermiswag_fails(tmp_path):
     model.jobs.get.return_value = {"state": "completed", "reply": '{"reply": "ok"}'}
     assert await model.line("greeting", text="Olá?", session="s7") == "ok"
     model.jobs.submit.assert_called_once()
+    # A failed worker rests for a minute; Hermiswag still answers.
+    model.jobs.get.return_value = {"state": "failed"}
+    assert await model.line("greeting", text="Olá?", session="s7") is None
+    agent.ask.return_value = json.dumps({"reply": "Olá!"})
+    assert await model.line("greeting", text="Olá?", session="s7") == "Olá!"
+    agent.ask.return_value = None
+    assert await model.line("greeting", text="Olá?", session="s7") is None
+    assert model.jobs.submit.call_count == 2
 
 
 def test_dump_requests_pick_a_kind_and_an_area():

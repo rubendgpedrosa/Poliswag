@@ -399,6 +399,11 @@ class MentionLimiter:
         return True
 
 
+# The caller stops the whole reply at 65 s. The model stops a little before, so
+# that a slow answer still leaves the local facts or the map link.
+ANSWER_SECONDS = 62
+
+
 class PublicConversation:
     def __init__(self, event_db, game_stats_db, model=None, map_context=None):
         # Receive only query interfaces and the bounded map helper, never the
@@ -419,6 +424,7 @@ class PublicConversation:
         images=None,
         other_channels=None,
     ):
+        started = time.monotonic()
         # The team (moderation channel) may ask about the bot's tools; only
         # credentials stay off limits there.
         blocked = secret_topic(text) if staff else private_topic(text)
@@ -471,17 +477,20 @@ class PublicConversation:
         unsafe = False
         if self.model is not None:
             try:
-                raw = await self.model.line(
-                    kind,
-                    text=question,
-                    context=model_context,
-                    session=session,
-                    learn=learn,
-                    staff=staff,
-                    author=author,
-                    history=history,
-                    images=images,
-                    other_channels=other_channels,
+                raw = await asyncio.wait_for(
+                    self.model.line(
+                        kind,
+                        text=question,
+                        context=model_context,
+                        session=session,
+                        learn=learn,
+                        staff=staff,
+                        author=author,
+                        history=history,
+                        images=images,
+                        other_channels=other_channels,
+                    ),
+                    timeout=ANSWER_SECONDS - (time.monotonic() - started),
                 )
                 if staff and isinstance(raw, str):
                     # Explaining !anunciar means writing "@everyone"; the reply

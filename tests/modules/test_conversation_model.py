@@ -239,6 +239,17 @@ async def test_unsafe_output_keeps_local_facts():
     assert await public.reply("events") == "APPROVED PUBLIC EVENTS"
 
 
+async def test_a_model_that_takes_too_long_keeps_local_facts(monkeypatch):
+    monkeypatch.setattr("modules.public_conversation.ANSWER_SECONDS", 0.05)
+
+    async def line(*_args, **_kwargs):
+        await asyncio.sleep(5)
+
+    public = PublicConversation(AsyncMock(), AsyncMock(), MagicMock(line=line))
+    public.events = AsyncMock(return_value="APPROVED PUBLIC EVENTS")
+    assert await public.reply("events") == "APPROVED PUBLIC EVENTS"
+
+
 def test_unexpected_context_and_row_fields_are_stripped():
     clean = validate_public_context(
         {

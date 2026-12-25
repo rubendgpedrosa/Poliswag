@@ -649,11 +649,7 @@ class ConversationModel:
         images=None,
         other_channels=None,
     ):
-        if (
-            topic not in TOPICS
-            or self.slots.locked()
-            or time.monotonic() < self.retry_after
-        ):
+        if topic not in TOPICS or self.slots.locked():
             return None
         clean_text = _clean_text(text, MAX_QUESTION) if text else ""
         if text and not clean_text:
@@ -706,6 +702,8 @@ class ConversationModel:
                     if spec:
                         images.append(spec)
                 return line
+        if time.monotonic() < self.retry_after:  # the worker's, not Hermiswag's
+            return None
         job = None
         async with self.slots:
             try:

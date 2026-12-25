@@ -233,7 +233,7 @@ rewrite them and a no-data claim is replaced by the local facts. Worker errors
 and unsafe output fall back to helpful local replies, never a fake success or a
 fixed joke. Maximum two
 waiting public calls per bot, 45-second execution timeout, 55-second bot wait, 35-second queue
-wait, bounded output and 60-second error backoff. Queued requests expire after
+wait, bounded output and 60-second error backoff (for the worker only, not for Hermiswag). Queued requests expire after
 35 seconds; timeout/cancellation marks them cancelled. A busy worker gives an
 immediate local fallback. No raw CLI output or error details are retained for
 public runs; request/result queue artifacts follow the existing manual retention
@@ -246,7 +246,8 @@ Sensitive-topic requests get a fixed helpful deflection, not an explanation.
 Additional safeguards: real Discord member/owner identity checks, no webhooks
 or bots, 15-second member cooldown, five member requests per guild per 30 seconds
 (for tags and replies; untagged moderation talk has its own limits, `staff_allowed`),
-bounded cooldown memory, five-second data timeout, 65-second total reply limit,
+bounded cooldown memory, five-second data timeout, 65-second total reply limit
+(the model stops at 62 seconds, so a slow answer still leaves the local facts),
 validated calendar titles and numeric values, disabled mentions, and generic
 failure replies without exception text. Missing mention handling fails closed
 before command dispatch. Neither public prompts nor exception details are
