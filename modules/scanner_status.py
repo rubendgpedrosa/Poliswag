@@ -220,14 +220,16 @@ class ScannerStatus(LoggingMixin):
         """
         return new_status != self.channelStatusName
 
-    async def get_workers_with_issues(self):
+    async def get_workers_with_issues(self, *, reread_areas=True):
         """Down/expected worker counts per active registry area.
 
         Dragonite is the source: each area in its /status response is matched
         to the registry row whose dragonite_area has that name. A registry
         area missing from the answer (or Dragonite unreachable) stays None, so
         the combined indicator refuses to guess. The totals are None too when
-        any active area's counts are unknown.
+        any active area's counts are unknown. Before that, the registry (kept
+        10 min) is read again: an area that was disabled or renamed in
+        Dragonite meanwhile is not an outage.
         """
         await scan_areas.ensure()
         workerStatus = await fetch_data("scanner_status", log_fn=self._log)
@@ -282,6 +284,10 @@ class ScannerStatus(LoggingMixin):
                 down = max(downDevices, 0)
                 down_by_area[key] = (down_by_area[key] or 0) + down
                 expected_by_area[key] = (expected_by_area[key] or 0) + expectedWorkers
+
+            if reread_areas and None in down_by_area.values():
+                if await scan_areas.ensure(self._log, expired=True):
+                    return await self.get_workers_with_issues(reread_areas=False)
 
         if not rows or any(value is None for value in down_by_area.values()):
             down_total = None

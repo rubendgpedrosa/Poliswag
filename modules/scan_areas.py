@@ -644,10 +644,12 @@ async def refresh(log=None) -> bool:
         return True
 
 
-async def ensure(log=None) -> bool:
-    """Refresh when the snapshot is older than REFRESH_SECONDS."""
+async def ensure(log=None, *, expired=False) -> bool:
+    """Refresh when the snapshot is older than REFRESH_SECONDS, or when the
+    caller saw that it is out of date (`expired`)."""
     now = time.monotonic()
-    if _loaded_at is not None and now - _loaded_at < REFRESH_SECONDS:
+    fresh = _loaded_at is not None and now - _loaded_at < REFRESH_SECONDS
+    if fresh and not expired:
         return True
     if _last_attempt is not None and now - _last_attempt < RETRY_SECONDS:
         return False

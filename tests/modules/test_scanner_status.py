@@ -214,6 +214,29 @@ class TestGetWorkersWithIssues:
         result = await scanner_status.get_workers_with_issues()
         assert result == _NO_WORKER_DATA
 
+    async def test_an_area_disabled_since_the_last_refresh_is_not_an_outage(
+        self, scanner_status, mocker
+    ):
+        _make_fetch_mock(
+            mocker, {"areas": [_area("Leiria", [_worker(time.time())] * 7)]}
+        )
+
+        async def refresh(log=None):
+            rows = [row for row in scan_areas.active_areas()]
+            for row in rows:
+                row["active"] = int(row["area_key"] == "leiria")
+            scan_areas.install(rows, {})
+            return True
+
+        reread = mocker.patch.object(scan_areas, "refresh", side_effect=refresh)
+        # The last read was a while ago, but still inside its ten minutes.
+        scan_areas._last_attempt -= scan_areas.RETRY_SECONDS + 1
+        result = await scanner_status.get_workers_with_issues()
+        assert (result["downDevicesTotal"], result["expectedWorkersTotal"]) == (0, 7)
+
+        await scanner_status.get_workers_with_issues()
+        reread.assert_awaited_once()
+
     async def test_all_leiria_workers_healthy(self, scanner_status, mocker):
         now = time.time()
         _make_fetch_mock(
