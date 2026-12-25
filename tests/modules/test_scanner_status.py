@@ -1364,6 +1364,19 @@ class TestMapDiscordAlerts:
         await scanner_status.trigger_all_down_action()
         assert discord_alert.await_count == 3
 
+    async def test_an_unknown_phone_state_does_not_blame_the_phone(
+        self, scanner_status, mocker
+    ):
+        dashboard, discord_alert = self._setup(scanner_status, mocker)
+        scanner_status.poliswag.account_monitor.is_device_connected = AsyncMock(
+            return_value=None
+        )
+        await scanner_status.trigger_all_down_action()
+        text = discord_alert.call_args.args[1]
+        assert "Não consegui ver o estado do telemóvel." in text
+        payload = dashboard.call_args.kwargs["data"]
+        assert payload["value"]["device_status"] is False
+
     async def test_failed_dashboard_does_not_block_discord(
         self, scanner_status, mocker
     ):

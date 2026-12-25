@@ -270,6 +270,7 @@ class DeviceManager(LoggingMixin):
         this watchdog covers the case where the worker-status endpoint is
         unreachable (no red signal) but the device itself is gone. It never
         reboots automatically — it only raises an alert so a human can act.
+        While Rotom itself does not answer, an episode neither starts nor ends.
 
         Notification cadence:
         - First alert at OFFLINE_BEFORE_ALERT (15 min).
@@ -285,6 +286,8 @@ class DeviceManager(LoggingMixin):
             return False
 
         device_alive = await self.poliswag.account_monitor.is_device_connected()
+        if device_alive is None:
+            return False  # Rotom did not answer: that says nothing of the phone
         now = time.time()
 
         if device_alive:

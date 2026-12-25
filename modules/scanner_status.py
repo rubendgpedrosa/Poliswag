@@ -363,7 +363,8 @@ class ScannerStatus(LoggingMixin):
                     "type": "map_status",
                     "value": {
                         "accounts": account_data.get("good"),
-                        "device_status": device_status,
+                        # The dashboard takes a boolean: unknown is off there.
+                        "device_status": bool(device_status),
                         "last_pokemon_seconds_ago": seconds_ago,
                         "last_pokemon_message": last_pokemon_msg,
                     },

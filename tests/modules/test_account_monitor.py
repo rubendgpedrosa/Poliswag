@@ -129,9 +129,11 @@ class TestGetAccountStats:
 class TestIsDeviceConnected:
     """AccountMonitor.is_device_connected reports scanner device availability."""
 
-    async def test_none_payload_returns_false(self, account_monitor, mocker):
+    async def test_no_answer_from_rotom_is_unknown_not_off(
+        self, account_monitor, mocker
+    ):
         _mock_fetch(mocker, None)
-        assert await account_monitor.is_device_connected() is False
+        assert await account_monitor.is_device_connected() is None
 
     async def test_payload_without_devices_key_returns_false(
         self, account_monitor, mocker
@@ -744,7 +746,7 @@ class TestGetDeviceSnapshot:
     async def test_none_payload_is_safe(self, account_monitor, mocker):
         _mock_fetch(mocker, None)
         snapshot = await account_monitor.get_device_snapshot()
-        assert snapshot == {"connected": False, "workers": {"total": 0, "in_use": 0}}
+        assert snapshot == {"connected": None, "workers": {"total": 0, "in_use": 0}}
 
 
 class TestStatusBody:

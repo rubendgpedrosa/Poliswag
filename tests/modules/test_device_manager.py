@@ -277,6 +277,21 @@ class TestAlertIfOffline:
 
         assert await device_manager.alert_if_offline() is False
 
+    @pytest.mark.parametrize("offline_since", [None, 10_000 - 960])
+    async def test_rotom_without_an_answer_says_nothing_about_the_phone(
+        self, device_manager, mocker, offline_since
+    ):
+        self._prime(device_manager, mocker, now=10_000, offline_since=offline_since)
+        device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
+            return_value=None
+        )
+        device_manager._notify = AsyncMock()
+
+        assert await device_manager.alert_if_offline() is False
+
+        device_manager._notify.assert_not_awaited()
+        assert device_manager._offline_since == offline_since
+
     async def test_device_back_online_resets_tracking(self, device_manager, mocker):
         self._prime(device_manager, mocker, now=10_000, offline_since=9_000)
         device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(

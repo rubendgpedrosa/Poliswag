@@ -212,13 +212,14 @@ class AccountMonitor(LoggingMixin):
         return pools
 
     async def get_device_snapshot(self):
-        """Connectivity flag + worker counters from a single Rotom fetch."""
+        """Connectivity flag + worker counters from a single Rotom fetch.
+        `connected` is None when Rotom did not answer: the phone is unknown."""
         device = await self._fetch_device("device_status")
         if device is None:
-            return {"connected": False, "workers": {"total": 0, "in_use": 0}}
+            return {"connected": None, "workers": {"total": 0, "in_use": 0}}
         return {"connected": device["connected"], "workers": device["workers"]}
 
-    async def is_device_connected(self):
+    async def is_device_connected(self) -> bool | None:
         return (await self.get_device_snapshot())["connected"]
 
     async def connected_worker_count(self) -> int | None:
