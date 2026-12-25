@@ -6,6 +6,8 @@ primeiro pedido ou um hábito. Esta é a única fonte dessa contagem: a tabela
 nunca os dados em si — esses só existem em `MBWAY_DETAILS` no `.env`.
 """
 
+from discord.utils import escape_markdown
+
 # A contagem passa a existir depois do INSERT; pedidos repetidos no mesmo dia
 # actualizam `last_requested_at` sem criar linha nova.
 RECORD_SQL = (
@@ -54,7 +56,7 @@ def owner_text(author, tally, where, unset=False, delivered=True):
     """
     ident = getattr(author, "id", "?")
     count = int(tally.get("requests") or 0)
-    lines = [f"**{_name(author)}** — id `{ident}`, {where}."]
+    lines = [f"**{escape_markdown(_name(author))}** — id `{ident}`, {where}."]
     if count <= 1:
         lines.append("Primeiro pedido.")
     else:

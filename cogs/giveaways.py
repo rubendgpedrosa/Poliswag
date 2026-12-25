@@ -721,9 +721,10 @@ class Giveaways(commands.Cog):
             + "."
         )
         listing = "\n".join(lines) or "Ninguém, por agora."
-        if len(head) + len(listing) + 2 <= 4000:
+        shown = discord.utils.escape_markdown(listing)
+        if len(head) + len(shown) + 2 <= 4000:
             await ctx.send(
-                embed=status_embed("📋 Participantes", head + "\n\n" + listing),
+                embed=status_embed("📋 Participantes", head + "\n\n" + shown),
                 allowed_mentions=_NO_PINGS,
             )
         else:
@@ -913,10 +914,11 @@ class Giveaways(commands.Cog):
                 "anúncio): esta lista não ficou guardada."
             )
         listing = "\n".join(f"{i}. {n}" for i, n in enumerate(names, 1))
+        shown = discord.utils.escape_markdown(listing)
         body = "\n".join(lines)
-        if len(body) + len(listing) + 2 <= 4000:
+        if len(body) + len(shown) + 2 <= 4000:
             await ctx.send(
-                embed=status_embed("🔥 Campfire", body + "\n\n" + listing),
+                embed=status_embed("🔥 Campfire", body + "\n\n" + shown),
                 allowed_mentions=_NO_PINGS,
             )
         else:

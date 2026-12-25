@@ -52,7 +52,8 @@ async def build_tracked_list_embed(db, title="Quests Seguidas", footer_text=None
                 else str(createddate)
             )
             name = quest_data["target"][:_MAX_FIELD_NAME]
-            value = f"Adicionado por: {quest_data['creator']}\n{createddate_str}"
+            creator = discord.utils.escape_markdown(str(quest_data["creator"]))
+            value = f"Adicionado por: {creator}\n{createddate_str}"
             embed.add_field(name=name, value=value[:_MAX_FIELD_VALUE], inline=False)
 
         if len(tracked_quests) > _MAX_FIELDS:

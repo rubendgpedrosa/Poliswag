@@ -38,6 +38,11 @@ _WHEN = (
 _VERDICTS = {"s": ("shiny", "era shiny ✅"), "n": ("not_shiny", "não era ❌")}
 
 
+def _trainer(row):
+    """The trainer's name in bold, as text and never as markdown."""
+    return f"**{discord.utils.escape_markdown(str(row['trainer_name']))}**"
+
+
 class Shiny(commands.Cog):
     def __init__(self, poliswag):
         self.poliswag = poliswag
@@ -151,7 +156,7 @@ class Shiny(commands.Cog):
         """A trainer's named map, protected by the viewer's Pokédex login."""
         return build_embed(
             TITLE,
-            f"Mapa dos shinies previstos para **{player['trainer_name']}**:\n"
+            f"Mapa dos shinies previstos para {_trainer(player)}:\n"
             f"[Ver mapa de shinies]({self._map_url(player)})\n"
             "Entra com a tua sessão da Pokédex para abrir o mapa.",
         )
@@ -225,9 +230,7 @@ class Shiny(commands.Cog):
             )
             return
         await ctx.author.send(embed=await self._map_link_embed(player))
-        await self._say(
-            ctx, f"Enviei-te por DM o mapa de **{player['trainer_name']}**. 📬"
-        )
+        await self._say(ctx, f"Enviei-te por DM o mapa de {_trainer(player)}. 📬")
 
     async def _open_channel(self, ctx, name):
         """A private channel for one linked player: only they (and whoever
@@ -249,13 +252,11 @@ class Shiny(commands.Cog):
         await self.store.activate_from_channel(player["discord_id"])
         existing = player.get("channel_id") and guild.get_channel(player["channel_id"])
         if existing:
-            await self._say(
-                ctx, f"**{player['trainer_name']}** já tem canal: {existing.mention}"
-            )
+            await self._say(ctx, f"{_trainer(player)} já tem canal: {existing.mention}")
             return
         member = guild.get_member(player["discord_id"])
         if member is None:
-            await self._say(ctx, f"**{player['trainer_name']}** não está no servidor.")
+            await self._say(ctx, f"{_trainer(player)} não está no servidor.")
             return
 
         hidden = discord.PermissionOverwrite(view_channel=False)
@@ -326,9 +327,7 @@ class Shiny(commands.Cog):
         await self.store.set_channel_intro(player["discord_id"], link.id)
         await self.store.set_channel_intro_state(player["discord_id"], "starting")
         await self.store.set_channel_archived(player["discord_id"], False)
-        await self._say(
-            ctx, f"Canal criado para **{player['trainer_name']}**: {channel.mention}"
-        )
+        await self._say(ctx, f"Canal criado para {_trainer(player)}: {channel.mention}")
 
     @staticmethod
     def _status_text(row):
@@ -340,7 +339,7 @@ class Shiny(commands.Cog):
         if row["status"] == "pending":
             return f"O teu código está em fila. É associado {_WHEN}."
         if row["status"] == "linked":
-            return f"Associado ao treinador **{row['trainer_name']}**."
+            return f"Associado ao treinador {_trainer(row)}."
         return (
             f"Não foi possível associar: {row['fail_reason']}. "
             "Envia `!shiny <código>` outra vez."

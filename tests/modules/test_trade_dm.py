@@ -48,6 +48,13 @@ class TestMessage:
         assert "**T0**" in text and "**T4**" in text and "**T5**" not in text
         assert "E mais 2:" in text
 
+    def test_a_name_is_text_and_never_a_link(self):
+        name = "[Rita](https://example.com/x)"
+        one = message([("1", name, [give()], [])])
+        two = message([("1", name, [give()], []), ("2", "_A_", [give()], [])])
+        assert "**\\[Rita](" in one and "**\\[Rita](" in two
+        assert "**\\_A\\_**" in two
+
     def test_long_lines_say_how_many_more(self):
         gives = [give(i, f"P{i}") for i in range(1, 7)]
         assert "(+2)" in message([("1", "Rita", gives, [])])

@@ -364,6 +364,17 @@ async def test_lista_shows_discord_and_campfire_names_without_pings():
     assert "1. Ricmat (Discord)\n2. Ana (Discord)\n3. Nuno (Campfire)" in text
 
 
+async def test_names_are_text_and_never_links():
+    name = "[Ana](https://example.com)"
+    assert giveaways.show(name).startswith("**\\[Ana](")
+    cog, _, _, _ = _cog([_user(2, name=name)], row=_row())
+    ctx = MagicMock()
+    ctx.send = AsyncMock()
+    ctx.message.reference = None
+    await cog.lista.callback(cog, ctx, texto=LINK)
+    assert "1. \\[Ana](" in ctx.send.call_args.kwargs["embed"].description
+
+
 async def test_publishing_a_replacement_swaps_the_public_reply():
     row = _review_row(
         winner_ids="[7]",

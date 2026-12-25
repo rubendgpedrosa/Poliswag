@@ -21,6 +21,8 @@ import re
 import secrets
 from datetime import datetime, timezone
 
+from discord.utils import escape_markdown
+
 # https://discord.com/channels/<guild>/<channel>/<message> (também ptb./canary.)
 _LINK = re.compile(
     r"https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/"
@@ -217,7 +219,7 @@ def show(entry):
     """Como uma entrada aparece numa mensagem: menção ou nome do Campfire."""
     if isinstance(entry, int):
         return f"<@{entry}>"
-    return f"**{entry}** (Campfire)"
+    return f"**{escape_markdown(entry)}** (Campfire)"
 
 
 def message_link(row):

@@ -102,7 +102,11 @@ def items_line(rows):
 
 def message(holders):
     """One DM for one recipient. `holders`: [(holder_id, name, gives, wants)]."""
-    shown = holders[:_HOLDERS_PER_DM]
+    # The player chose the name: shown as text, never as markdown or a link.
+    shown = [
+        (holder_id, discord.utils.escape_markdown(str(name)), gives, wants)
+        for holder_id, name, gives, wants in holders[:_HOLDERS_PER_DM]
+    ]
     title = (
         f"🔄 Tens uma troca nova com **{shown[0][1]}**"
         if len(holders) == 1
