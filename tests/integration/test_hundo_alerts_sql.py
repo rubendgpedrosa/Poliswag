@@ -27,7 +27,7 @@ from unittest.mock import MagicMock
 import pymysql
 import pytest
 
-from modules import hundo_alerts
+from modules import giveaways, hundo_alerts, trade_digest, trade_dm
 from modules.config import Config
 from modules.database_connector import DatabaseConnector
 from modules.hundo_alerts import (
@@ -41,6 +41,7 @@ from modules.hundo_alerts import (
 )
 from modules.hundo_confirmation import _CLAIM, _FINISH, claim, finish
 from modules.migrations import apply_migrations, split_statements
+from modules.shiny_store import ShinyStore
 
 # The conftest patches pymysql.connect for every test; keep the real one.
 _REAL_CONNECT = pymysql.connect
@@ -91,6 +92,15 @@ def _handle(schema):
     return handle
 
 
+def _reader(schema):
+    """A stand-in for a handle's single reads (the store takes nothing else)."""
+
+    async def read(sql, params=None):
+        return _run(sql, params, schema)[1]
+
+    return SimpleNamespace(get_data_from_database=read)
+
+
 def _alerts():
     return HundoAlerts(
         SimpleNamespace(site_db=_handle("pogoleiria"), poracle_db=_handle("poracle"))
@@ -128,13 +138,18 @@ def _run(sql, params=None, database=None):
         db.close()
 
 
-def _migrate():
-    for migration in _MIGRATIONS:
+def _migrate(migrations=_MIGRATIONS):
+    for migration in migrations:
         for statement in split_statements(migration.read_text()):
             # 040 and 046 also touch scan_area and shiny_link, both in
             # poliswag; qualified statements (pogoleiria.trade_player) are
             # unaffected by the default schema.
             _run(statement, database="poliswag")
+
+
+def _migrations(*numbers):
+    folder = Path(__file__).parents[2] / "migrations"
+    return [path for n in numbers for path in folder.glob(f"{n}_*.sql")]
 
 
 @pytest.fixture(autouse=True)
@@ -226,11 +241,12 @@ def add_names(*tiles):
         )
 
 
-def tick_off(discord_id, pokemon_id, form_id):
+def tick_off(discord_id, pokemon_id, form_id, costume_id=0, category="hundo"):
     _run(
-        "INSERT INTO collection_entry (discord_id, category, pokemon_id, form_id)"
-        " VALUES (%s, 'hundo', %s, %s)",
-        (discord_id, pokemon_id, form_id),
+        "INSERT INTO collection_entry"
+        " (discord_id, category, pokemon_id, form_id, costume_id)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        (discord_id, category, pokemon_id, form_id, costume_id),
         "pogoleiria",
     )
 
@@ -403,6 +419,178 @@ def test_missing_tiles_follow_ticks_forms_and_costumes(show_costumes, expected):
     assert [(r["pokemon_id"], r["form"]) for r in got] == expected
     assert all(r["profile_no"] == 2 and r["min_iv"] == 100 for r in got)
     assert all(r["override_areas"] == areas_json("leiria,marinha") for r in got)
+
+
+def test_a_costume_tick_leaves_the_ordinary_pokemon_missing():
+    _migrate()
+    add_player(1)
+    activate(1)
+    add_names((1, 0, 0))
+    tick_off(1, 1, 0, costume_id=11)
+    assert run(_alerts()._sync_player(settings(1), {1: 163}, 2))
+    assert [(r["pokemon_id"], r["form"]) for r in rules(1)] == [(1, 163)]
+    before = settings(1)
+    _run("UPDATE collection_entry SET costume_id = 0", database="pogoleiria")
+    # The change marker sees the swap, so the rules are built again.
+    assert hundo_alerts._signature(before, 1, None) != hundo_alerts._signature(
+        settings(1), 1, None
+    )
+
+
+def test_an_owned_shiny_costume_is_not_the_ordinary_shiny():
+    add_player(1)
+    add_names((1, 0, 0))
+    tick_off(1, 1, 0, costume_id=11, category="shiny")
+    store = ShinyStore(_reader("poliswag"))
+    assert not run(store.owns_shiny(1, 1, 163))
+    assert not run(store.owns_shiny(1, 1, 163, 14))
+    assert run(store.owns_shiny(1, 1, 163, 11))
+    tick_off(1, 1, 0, category="shiny")
+    assert run(store.owns_shiny(1, 1, 163, 14))
+
+
+def test_a_giveaway_with_twenty_winners_can_be_published():
+    _migrate(_migrations("042", "043", "044", "049"))
+    winners = giveaways.dump([10**18 + i for i in range(20)])
+    _run(
+        "INSERT INTO giveaway (message_id, channel_id, guild_id, emoji, draw_at,"
+        " created_by, status, awaiting_review, pending_ids, review_message_id)"
+        " VALUES (1, 2, 3, 'x', NOW(), 4, 'drawn', 1, %s, 5)",
+        (winners,),
+        "poliswag",
+    )
+    before = _run(giveaways.SELECT_SQL, (1,), "poliswag")[1]
+    _run(giveaways.PUBLISH_SQL, (winners, None, 1, 5, winners), "poliswag")
+    (row,) = _run(giveaways.SELECT_SQL, (1,), "poliswag")[1]
+    assert len(giveaways.winner_ids(row)) == 20 and not giveaways.in_review(row)
+    # The public answer failed: the row is again what the review showed.
+    _run(giveaways.UNPUBLISH_SQL, (None, None, winners, None, 1, 5), "poliswag")
+    assert _run(giveaways.SELECT_SQL, (1,), "poliswag")[1] == before
+
+
+def test_only_an_unsent_review_older_than_a_minute_is_sent_again():
+    _migrate(_migrations("042", "043", "044", "049"))
+    _run(
+        "INSERT INTO giveaway (message_id, channel_id, guild_id, emoji, draw_at,"
+        " created_by, status, awaiting_review, review_message_id, drawn_at) VALUES"
+        " (1, 2, 3, 'x', NOW(), 4, 'drawn', 1, NULL, UTC_TIMESTAMP() - INTERVAL 2 MINUTE),"
+        " (2, 2, 3, 'x', NOW(), 4, 'drawn', 1, NULL, UTC_TIMESTAMP()),"
+        " (3, 2, 3, 'x', NOW(), 4, 'drawn', 1, 9, UTC_TIMESTAMP() - INTERVAL 2 MINUTE),"
+        " (4, 2, 3, 'x', NOW(), 4, 'drawn', 0, NULL, UTC_TIMESTAMP() - INTERVAL 2 MINUTE)",
+        database="poliswag",
+    )
+    rows = _run(giveaways.UNSENT_REVIEWS_SQL, database="poliswag")[1]
+    assert [row["message_id"] for row in rows] == [1]
+
+
+HOLDER, RECIPIENT = 1, 2
+RATTATA, DITTO = (19, 45), (132, 0)
+
+
+def _mutual_trade():
+    """The holder has a new Rattata the recipient misses; the recipient has an
+    older Ditto the holder misses."""
+    _migrate(_migrations("035"))
+    add_names((*RATTATA, 0), (*DITTO, 0))
+    for discord_id, tile, created_at in (
+        (HOLDER, RATTATA, "2026-11-02"),
+        (RECIPIENT, DITTO, "2026-10-01"),
+    ):
+        add_player(discord_id)
+        _run(
+            "INSERT INTO trade_entry (discord_id, list, category, pokemon_id,"
+            " form_id, created_at) VALUES (%s, 'have', 'hundo', %s, %s, %s)",
+            (discord_id, *tile, created_at),
+            "pogoleiria",
+        )
+
+
+@pytest.mark.parametrize(
+    "change, told",
+    [
+        (None, [(HOLDER, RECIPIENT)]),
+        ("UPDATE trade_player SET trade_dms = 0 WHERE discord_id = 2", []),
+        ("UPDATE trade_player SET left_at = NOW() WHERE discord_id = 2", []),
+        ("UPDATE trade_player SET left_at = NOW() WHERE discord_id = 1", []),
+        # The recipient already has the Rattata; the holder already has the Ditto.
+        (
+            "INSERT INTO collection_entry (discord_id, category, pokemon_id, form_id)"
+            " VALUES (2, 'hundo', 19, 45)",
+            [],
+        ),
+        (
+            "INSERT INTO collection_entry (discord_id, category, pokemon_id, form_id)"
+            " VALUES (1, 'hundo', 132, 0)",
+            [],
+        ),
+        (
+            "INSERT INTO trade_dm_notice (recipient_id, holder_id, pokemon_id,"
+            " form_id, category) VALUES (2, 1, 19, 45, 'hundo')",
+            [],
+        ),
+    ],
+)
+def test_who_gets_a_trade_dm(change, told):
+    _mutual_trade()
+    if change:
+        _run(change, database="pogoleiria")
+    window = ("2026-11-01", "2026-11-30")
+    rows = _run(trade_dm._NEW_MUTUALS_SQL, window, "pogoleiria")[1]
+    assert [(row["holder_id"], row["recipient_id"]) for row in rows] == told
+
+
+def test_the_trade_digest_leaves_out_players_who_left():
+    _mutual_trade()
+    _run(
+        "INSERT INTO trade_entry (discord_id, list, category, pokemon_id, form_id,"
+        " created_at) VALUES (2, 'want', 'hundo', 19, 45, '2026-11-03')",
+        database="pogoleiria",
+    )
+
+    def digest():
+        window = ("2026-11-01", "2026-11-30")
+        rows = _run(trade_digest._ROWS_SQL, window, "pogoleiria")[1]
+        return [(row["discord_id"], row["matched"]) for row in rows]
+
+    assert digest() == [(HOLDER, 1), (RECIPIENT, 1)]
+    _run(
+        "UPDATE trade_player SET left_at = NOW() WHERE discord_id = 2",
+        database="pogoleiria",
+    )
+    # Not listed, and no longer the "já tem par" of the one who stays.
+    assert digest() == [(HOLDER, 0)]
+
+
+def test_shiny_alerts_leave_out_players_who_left():
+    _run("DROP TABLE shiny_link", database="poliswag")
+    _run("CREATE TABLE poliswag (id INT)", database="poliswag")
+    _migrate(
+        _migrations(
+            "014", "017", "018", "020", "022", "024", "026", "027", "029", "040"
+        )
+    )
+    for discord_id in (1, 2):
+        add_player(discord_id, shiny_map=1)
+        _run(
+            "INSERT INTO shiny_link (discord_id, discord_name, player_id, status,"
+            " requested_at) VALUES (%s, 'x', 'p', 'linked', NOW())",
+            (discord_id,),
+            "poliswag",
+        )
+    store = ShinyStore(_reader("poliswag"))
+
+    def told():
+        return (
+            sorted(row["discord_id"] for row in run(store.recipients([1, 2]))),
+            [run(store.notifications_enabled(n)) for n in (1, 2)],
+        )
+
+    assert told() == ([1, 2], [True, True])
+    _run(
+        "UPDATE trade_player SET left_at = NOW() WHERE discord_id = 2",
+        database="pogoleiria",
+    )
+    assert told() == ([1], [True, False])
 
 
 @pytest.mark.parametrize(

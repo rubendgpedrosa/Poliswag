@@ -62,7 +62,7 @@ class TestTheDetails:
         with patch("cogs.support.Config") as config:
             config.MBWAY_DETAILS = ""
 
-        await cog.mbway.callback(cog, ctx)
+            await cog.mbway.callback(cog, ctx)
 
         assert REVOLUT in embed_text(ctx.author.send.await_args)
 
@@ -73,7 +73,7 @@ class TestInAChannel:
         with patch("cogs.support.Config") as config:
             config.MBWAY_DETAILS = DETAILS
 
-        await cog.mbway.callback(cog, ctx)
+            await cog.mbway.callback(cog, ctx)
 
         ctx.message.delete.assert_awaited_once()
         ctx.author.send.assert_awaited_once()
@@ -86,7 +86,7 @@ class TestInAChannel:
         with patch("cogs.support.Config") as config:
             config.MBWAY_DETAILS = DETAILS
 
-        await cog.mbway.callback(cog, ctx)
+            await cog.mbway.callback(cog, ctx)
 
         ctx.author.send.assert_awaited_once()
 
@@ -96,12 +96,16 @@ class TestInAChannel:
         with patch("cogs.support.Config") as config:
             config.MBWAY_DETAILS = DETAILS
 
-        await cog.mbway.callback(cog, ctx)
+            await cog.mbway.callback(cog, ctx)
 
         ctx.send.assert_awaited_once()
-        channel_text = embed_text(ctx.send.await_args)
-        assert "<@42>" in channel_text
-        assert DETAILS not in channel_text
+        reply = ctx.send.await_args.kwargs
+        assert "<@42>" in reply["embed"].description
+        assert DETAILS not in reply["embed"].description
+        # Nothing public names the payment route, and the reply goes away.
+        shown = f"{reply['embed'].title} {reply['embed'].description}".lower()
+        assert "mbway" not in shown and "mb way" not in shown
+        assert reply["delete_after"] > 0
 
 
 class TestWiring:
@@ -113,12 +117,16 @@ class TestWiring:
 
         poliswag.add_cog.assert_awaited_once()
 
-    def test_the_cog_may_be_used_in_a_dm(self):
-        """modules/dm_policy refuses strangers' DMs cog by cog; without this
-        the command answers nobody but the owner and the admins."""
-        from modules.dm_policy import DM_EXEMPT_COGS
+    @pytest.mark.parametrize("member", [True, False])
+    def test_a_dm_is_answered_for_members_only(self, cog, member):
+        from modules.dm_policy import may_run_in_dm
 
-        assert Support.__cog_name__ in DM_EXEMPT_COGS
+        ctx = make_ctx(dm=True)
+        ctx.cog, ctx.command = cog, cog.mbway
+        ctx.bot.ADMIN_USERS_IDS = []
+        found = object() if member else None
+        ctx.bot.guilds = [MagicMock(members=[object()], get_member=lambda _id: found)]
+        assert may_run_in_dm(ctx) is member
 
 
 class TestTheOwnerNote:
@@ -157,6 +165,19 @@ class TestTheOwnerNote:
         assert "<@42>" not in note
         assert "Primeiro pedido." in note
         ctx.author.send.assert_awaited_once()
+
+    async def test_closed_dms_are_named_in_the_note(self):
+        cog, owner = self.make_cog(tally=1)
+        ctx = make_ctx()
+        ctx.author.send.side_effect = discord.Forbidden(MagicMock(), "closed")
+        with patch("cogs.support.Config") as config:
+            config.MBWAY_DETAILS = DETAILS
+            config.MY_ID = 7
+
+            await cog.mbway.callback(cog, ctx)
+
+        note = owner.send.await_args.kwargs["embed"].description
+        assert "Não recebeu os dados" in note
 
     async def test_repeat_request_carries_the_count(self):
         cog, owner = self.make_cog(tally=3)

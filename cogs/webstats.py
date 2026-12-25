@@ -105,6 +105,15 @@ class WebStats(commands.Cog, LoggingMixin):
             await self._export(ctx, periodo)
             return
 
+        # Read before the link changes: a failure here must not hide a new link
+        # whose old one is already dead.
+        stats, trade_stats = await self._snapshot()
+        if stats is None:
+            await ctx.send(
+                embed=build_embed("ESTATÍSTICAS", "Não consegui ler a base de dados.")
+            )
+            return
+
         rotating = bool(argument)
         try:
             url = (
@@ -116,13 +125,6 @@ class WebStats(commands.Cog, LoggingMixin):
             self._log(f"[WEBSTATS] access failed: {type(error).__name__}", "ERROR")
             await ctx.send(
                 embed=build_embed("ESTATÍSTICAS", "Não consegui emitir o link.")
-            )
-            return
-
-        stats, trade_stats = await self._snapshot()
-        if stats is None:
-            await ctx.send(
-                embed=build_embed("ESTATÍSTICAS", "Não consegui ler a base de dados.")
             )
             return
 

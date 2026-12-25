@@ -5,6 +5,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 
 from cogs import giveaways as cog_module
@@ -143,7 +144,7 @@ def _row(**extra):
     return row
 
 
-def _cog(users, row=None, author_bot=False, changed=1, trainers=()):
+def _cog(users, row=None, author_bot=False, changed=1, trainers=(), burst=()):
     bot = MagicMock()
     bot.utility.log_to_file = MagicMock()
     bot.ADMIN_USERS_IDS = [str(MOD)]
@@ -159,7 +160,12 @@ def _cog(users, row=None, author_bot=False, changed=1, trainers=()):
     bot.db.get_data_from_database = AsyncMock(side_effect=select)
     reaction = MagicMock()
     reaction.emoji = EMOJI
-    reaction.users = MagicMock(side_effect=lambda limit=None: _Users(users))
+    # As Discord answers: one kind of reaction per request, normal by default.
+    reaction.users = MagicMock(
+        side_effect=lambda limit=None, type=None: _Users(
+            burst if type is discord.ReactionType.burst else users
+        )
+    )
     other = MagicMock()
     other.emoji = "👍"
     message = MagicMock()
@@ -198,6 +204,12 @@ async def test_participants_skip_bots_the_creator_and_leavers():
     assert set(names) == {1, 3}
 
 
+async def test_a_super_reaction_enters_once():
+    cog, _, _, _ = _cog([_user(1), _user(2)], burst=[_user(2), _user(3)])
+    _, ids, _ = await cog.participants(_row())
+    assert ids == [1, 2, 3]
+
+
 async def test_campfire_names_join_the_pool_once():
     row = _row(campfire_names=json.dumps(["Ricmat", "Nuno", "Rekrad", "Alfa"]))
     cog, _, _, _ = _cog([_user(1, name="Ricmat"), _user(2)], trainers=[(2, "Alfa")])
@@ -207,6 +219,16 @@ async def test_campfire_names_join_the_pool_once():
     assert pool == [1, 2, "Nuno"]
     assert ids == [1, 2]
     assert duplicates == ["Ricmat", "Alfa"]
+
+
+async def test_who_registered_cannot_win_through_campfire():
+    row = _row(campfire_names=json.dumps(["Mod Zé", "Nuno"]))
+    cog, _, message, _ = _cog([])
+    message.guild.get_member.side_effect = lambda uid: (
+        _user(99, name="modzé") if uid == 99 else None
+    )
+    _, pool, _, _ = await cog.entries(row)
+    assert pool == ["Nuno"]
 
 
 async def test_draw_only_posts_a_review_in_moderation():
@@ -227,6 +249,40 @@ async def test_draw_that_lost_the_race_posts_nothing():
     cog, _, _, mod_channel = _cog([_user(7)], changed=0)
     assert await cog.start_review(_row()) is None
     mod_channel.send.assert_not_awaited()
+
+
+async def _tick(cog, bot, sql, row):
+    """One pass of the minute loop, with `row` as the answer to `sql`."""
+    known = bot.db.get_data_from_database.side_effect
+
+    async def select(query, params=None, retries=3):
+        return [row] if query == sql else await known(query, params)
+
+    bot.db.get_data_from_database.side_effect = select
+    await cog.draw_due.coro(cog)
+
+
+_GONE = discord.NotFound(MagicMock(status=404), "Unknown Message")
+
+
+async def test_a_deleted_announcement_cancels_and_tells_moderation_once():
+    cog, bot, message, mod_channel = _cog([_user(7)])
+    message.channel.fetch_message.side_effect = _GONE
+    await _tick(cog, bot, giveaways.DUE_SQL, _row())
+    assert _calls(bot, giveaways.CANCEL_SQL) == [(GIVEAWAY,)]
+    mod_channel.send.assert_awaited_once()
+    assert "apagado" in mod_channel.send.call_args.kwargs["embed"].description
+    assert "ERROR" not in str(bot.utility.log_to_file.call_args_list)
+
+
+async def test_a_review_that_was_never_sent_goes_out_on_the_next_tick():
+    row = _review_row(review_message_id=None)
+    cog, bot, _, mod_channel = _cog([_user(7), _user(8)])
+    await _tick(cog, bot, giveaways.UNSENT_REVIEWS_SQL, row)
+    # The same name, not a new draw.
+    assert _calls(bot, giveaways.REVIEW_SQL) == []
+    assert "<@7>" in mod_channel.send.call_args.kwargs["embed"].description
+    assert _calls(bot, giveaways.REVIEW_MESSAGE_SQL) == [(REVIEW, GIVEAWAY)]
 
 
 def _interaction(user_id, action):
@@ -316,6 +372,33 @@ async def test_cancel_button_stops_the_review():
     message.reply.assert_not_awaited()
 
 
+async def test_a_review_can_be_cancelled_after_the_announcement_is_gone():
+    cog, bot, message, _ = _cog([_user(7)], row=_review_row())
+    message.channel.fetch_message.side_effect = _GONE
+    await cog.on_interaction(_interaction(MOD, "stop"))
+    assert _calls(bot, giveaways.STOP_SQL) == [(GIVEAWAY, REVIEW)]
+
+
+async def test_a_failed_publication_goes_back_to_the_review():
+    row = _review_row(
+        winner_ids="[6]",
+        replacing_ids="[6]",
+        excluded_ids="[5]",
+        announcement_reply_id=555,
+    )
+    cog, bot, message, _ = _cog([_user(7)], row=row)
+    message.reply.side_effect = discord.HTTPException(MagicMock(status=503), "down")
+    interaction = _interaction(AUTHOR, "publish")
+    await cog.on_interaction(interaction)
+    assert _calls(bot, giveaways.UNPUBLISH_SQL) == [
+        ("[6]", "[5]", "[7]", "[6]", GIVEAWAY, REVIEW)
+    ]
+    # The public answer and the buttons stay as they were.
+    message.delete.assert_not_awaited()
+    interaction.message.edit.assert_not_awaited()
+    assert "Algo correu mal" in interaction.followup.send.call_args.args[0]
+
+
 async def test_reroll_after_publishing_reopens_a_review_for_one_more():
     row = _row(status="drawn", winner_ids="7", winners=1)
     cog, bot, _, mod_channel = _cog([_user(7), _user(8)], row=row)
@@ -327,6 +410,40 @@ async def test_reroll_after_publishing_reopens_a_review_for_one_more():
         "A substituir: <@7>" in mod_channel.send.call_args.kwargs["embed"].description
     )
     assert mod_channel.send.call_args.kwargs["embed"].title.startswith("🔁")
+
+
+async def test_several_winners_are_told_in_the_plural():
+    cog, _, message, _ = _cog([])
+    await cog._announce(message, _row(), [7, 8], [7, 8], 3)
+    text = message.reply.call_args.kwargs["embed"].description
+    assert "Ganharam o sorteio" in text and "Vão receber o prémio" in text
+    await cog._announce(message, _row(), [7], [7], 3)
+    text = message.reply.call_args.kwargs["embed"].description
+    assert "Ganhaste o sorteio" in text and "Vais receber o prémio" in text
+
+
+def test_only_mods_use_the_commands():
+    cog, bot, _, _ = _cog([])
+    ctx = SimpleNamespace(bot=bot, author=_user(MOD))
+    assert cog.cog_check(ctx)
+    ctx.author = _user(12345)
+    assert not cog.cog_check(ctx)
+
+
+async def test_a_published_giveaway_is_not_registered_again():
+    ctx = MagicMock()
+    ctx.send = AsyncMock()
+    ctx.message.reference = None
+    row = _row(status="drawn", winner_ids="[7]")
+    for current, inserts in ((row, 0), (_row(), 1), (None, 1)):
+        cog, bot, message, _ = _cog([], row=current)
+        message.content = ANNOUNCEMENT
+        message.id = GIVEAWAY
+        message.add_reaction = AsyncMock()
+        await cog.sorteio.callback(cog, ctx, texto=LINK)
+        assert len(_calls(bot, giveaways.INSERT_SQL)) == inserts
+        if not inserts:
+            assert "reroll" in ctx.send.call_args.kwargs["embed"].description
 
 
 async def test_announcing_a_campfire_winner_pings_nobody():
@@ -362,6 +479,17 @@ async def test_lista_shows_discord_and_campfire_names_without_pings():
     text = sent["embed"].description
     assert "**3** participantes: 2 pela reação" in text
     assert "1. Ricmat (Discord)\n2. Ana (Discord)\n3. Nuno (Campfire)" in text
+
+
+async def test_names_are_text_and_never_links():
+    name = "[Ana](https://example.com)"
+    assert giveaways.show(name).startswith("**\\[Ana](")
+    cog, _, _, _ = _cog([_user(2, name=name)], row=_row())
+    ctx = MagicMock()
+    ctx.send = AsyncMock()
+    ctx.message.reference = None
+    await cog.lista.callback(cog, ctx, texto=LINK)
+    assert "1. \\[Ana](" in ctx.send.call_args.kwargs["embed"].description
 
 
 async def test_publishing_a_replacement_swaps_the_public_reply():

@@ -6,6 +6,8 @@ primeiro pedido ou um hábito. Esta é a única fonte dessa contagem: a tabela
 nunca os dados em si — esses só existem em `MBWAY_DETAILS` no `.env`.
 """
 
+from discord.utils import escape_markdown
+
 # A contagem passa a existir depois do INSERT; pedidos repetidos no mesmo dia
 # actualizam `last_requested_at` sem criar linha nova.
 RECORD_SQL = (
@@ -45,22 +47,25 @@ def _date(value):
     return str(value)[:10] if value else "?"
 
 
-def owner_text(author, tally, where, unset=False):
+def owner_text(author, tally, where, unset=False, delivered=True):
     """A mensagem que o dono recebe por DM quando alguém pede os dados.
 
     Diz quem pediu, por onde, se foi o primeiro pedido ou o enésimo, e se o
-    bot respondeu com os dados ou com o link do Revolut por não os ter.
+    bot respondeu com os dados ou com o link do Revolut por não os ter, ou se
+    não respondeu porque as DMs do membro estão fechadas.
     """
     ident = getattr(author, "id", "?")
     count = int(tally.get("requests") or 0)
-    lines = [f"**{_name(author)}** — id `{ident}`, {where}."]
+    lines = [f"**{escape_markdown(_name(author))}** — id `{ident}`, {where}."]
     if count <= 1:
         lines.append("Primeiro pedido.")
     else:
         lines.append(
             f"{ordinal(count)} pedido; o primeiro foi a {_date(tally.get('first'))}."
         )
-    if unset:
+    if not delivered:
+        lines.append("Não recebeu os dados: tem as mensagens diretas fechadas.")
+    elif unset:
         lines.append(
             "Os dados de MB Way não estão configurados: respondeu com o link do "
             "Revolut."

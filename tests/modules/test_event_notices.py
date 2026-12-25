@@ -393,6 +393,19 @@ class TestWeekBoard:
                     "start": "2099-01-01 18:00:00",
                     "end": "2099-01-08 19:00:00",
                 },
+                *(
+                    {
+                        "name": name,
+                        "event_type": event_type,
+                        "start": "2099-01-02 10:00:00",
+                        "end": "2099-01-08 10:00:00",
+                        "image": "",
+                    }
+                    for name, event_type in (
+                        ("Mewtwo em raids", "raid-battles"),
+                        ("Max Monday", "max-battles"),
+                    )
+                ),
             ]
         )
         notices.poliswag.image_generator.generate_week_board = AsyncMock(
@@ -406,7 +419,9 @@ class TestWeekBoard:
         )
         # GO Battle League stays out, as in the text calendar.
         assert [(e.title, e.kicker, e.image) for e in events] == [
-            ("Raid Hour", "Raid Hour", "http://rh.jpg")
+            ("Raid Hour", "Raid Hour", "http://rh.jpg"),
+            ("Mewtwo em raids", _type_label("raid-battles"), ""),
+            ("Max Monday", _type_label("max-battles"), ""),
         ]
 
     @pytest.mark.parametrize(
@@ -483,17 +498,11 @@ class TestSendWeeklyDigest:
         notices.poliswag.event_manager.get_weekly_events.return_value = []
         assert (await notices.send_weekly_digest()) is False
 
-    async def test_filters_battle_and_league(self, notices):
+    async def test_filters_go_battle_league(self, notices):
         notices.poliswag.event_manager.get_weekly_events.return_value = [
             {
-                "event_type": "Go Battle League",
+                "event_type": "go-battle-league",
                 "name": "GBL",
-                "start": "2026-04-07 00:00:00",
-                "end": "2026-04-07 23:59:00",
-            },
-            {
-                "event_type": "PvP League",
-                "name": "PVP",
                 "start": "2026-04-07 00:00:00",
                 "end": "2026-04-07 23:59:00",
             },

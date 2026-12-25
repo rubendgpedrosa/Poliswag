@@ -81,6 +81,7 @@ class TestCategorize:
             ("Hatch an egg", "catching"),
             # default
             ("Take a snapshot", "others"),
+            ("Spin 3 PokéStops or Gyms", "others"),
             ("Power up a Pokémon", "others"),
         ],
     )
@@ -623,6 +624,16 @@ class TestExport:
         rows.append(self._row("Praça", 1000))
         assert await exporter.export() is True
 
+    async def test_no_live_quests_keeps_the_last_file(self, tmp_path):
+        rows = [self._row("Fonte", 500)]
+        exporter = self._make_exporter(tmp_path, rows)
+        await exporter.export()
+        before = (tmp_path / "quests.json").read_text()
+
+        rows.clear()
+        assert await exporter.export() is False
+        assert (tmp_path / "quests.json").read_text() == before
+
     async def test_force_rewrites_even_when_unchanged(self, tmp_path):
         rows = [self._row("Fonte", 500)]
         exporter = self._make_exporter(tmp_path, rows)
@@ -651,7 +662,9 @@ class TestExport:
         poliswag.scanner_db = AsyncMock()
         qs.translationfile_data = None
         qs.masterfile_data = None
-        poliswag.scanner_db.get_data_from_database.return_value = []
+        poliswag.scanner_db.get_data_from_database.side_effect = lambda query: (
+            [] if "alternative_quest_reward_type" in query else [self._row("A", 500)]
+        )
 
         output = tmp_path / "quests.json"
         exporter = QuestExporter(poliswag=poliswag)
@@ -660,8 +673,9 @@ class TestExport:
 
         import json
 
-        payload = json.loads(output.read_text())
-        assert payload["quests"] == []
+        (quest,) = json.loads(output.read_text())["quests"]
+        assert quest["title"] == "Catch Pokemon"
+        assert quest["reward"]["label"] == "XP x500"
 
 
 class TestRewardSpeciesSeparation:
@@ -901,32 +915,6 @@ class TestPayloadRecovery:
         assert await exporter.export() is True
         fresh = json.loads((tmp_path / "quests.json").read_text())
         assert fresh["generatedAt"] != old_generated
-
-    async def test_unchanged_empty_export_previous_day_rewrites(self, tmp_path):
-        import json
-        from datetime import datetime, timedelta, timezone
-
-        exporter = self._make_exporter(tmp_path, [])
-        assert await exporter.export() is True
-        payload = json.loads((tmp_path / "quests.json").read_text())
-        assert payload["quests"] == []
-        old_generated = (
-            (datetime.now(timezone.utc) - timedelta(days=1))
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
-        (tmp_path / "quests.json").write_text(
-            json.dumps({"quests": [], "generatedAt": old_generated})
-        )
-        import hashlib as _hashlib
-
-        empty_hash = _hashlib.md5(
-            json.dumps([], ensure_ascii=False, sort_keys=True).encode()
-        ).hexdigest()
-        (tmp_path / "quests-meta.json").write_text(
-            json.dumps({"generatedAt": old_generated, "contentHash": empty_hash})
-        )
-        assert await exporter.export() is True
 
     async def test_interrupted_write_leaves_old_complete_file(self, tmp_path, mocker):
 

@@ -21,6 +21,8 @@ import re
 import secrets
 from datetime import datetime, timezone
 
+from discord.utils import escape_markdown
+
 # https://discord.com/channels/<guild>/<channel>/<message> (também ptb./canary.)
 _LINK = re.compile(
     r"https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/"
@@ -64,6 +66,13 @@ REVIEW_MESSAGE_SQL = (
     "UPDATE giveaway SET review_message_id = %s "
     "WHERE message_id = %s AND awaiting_review = 1 AND review_message_id IS NULL"
 )
+# Revisões cuja mensagem o Discord recusou: o tick volta a enviá-las. O minuto
+# de espera deixa acabar um envio que ainda esteja a decorrer.
+UNSENT_REVIEWS_SQL = (
+    "SELECT * FROM giveaway WHERE status = 'drawn' AND awaiting_review = 1 "
+    "AND review_message_id IS NULL "
+    "AND drawn_at <= UTC_TIMESTAMP() - INTERVAL 1 MINUTE ORDER BY drawn_at"
+)
 # Os botões só valem na mensagem de revisão atual e sobre o nome que mostram.
 REROLL_SQL = (
     "UPDATE giveaway SET pending_ids = %s, excluded_ids = %s, participants = %s "
@@ -75,6 +84,13 @@ PUBLISH_SQL = (
     "pending_ids = NULL, replacing_ids = NULL "
     "WHERE message_id = %s AND awaiting_review = 1 AND review_message_id = %s "
     "AND pending_ids <=> %s"
+)
+# O contrário de PUBLISH_SQL, quando a resposta pública não chegou a sair.
+UNPUBLISH_SQL = (
+    "UPDATE giveaway SET awaiting_review = 1, winner_ids = %s, excluded_ids = %s, "
+    "pending_ids = %s, replacing_ids = %s "
+    "WHERE message_id = %s AND status = 'drawn' AND awaiting_review = 0 "
+    "AND review_message_id = %s"
 )
 # Cancelar uma revisão: sem vencedor publicado o sorteio fica cancelado; depois
 # de um reroll, volta ao vencedor que já estava publicado.
@@ -217,7 +233,7 @@ def show(entry):
     """Como uma entrada aparece numa mensagem: menção ou nome do Campfire."""
     if isinstance(entry, int):
         return f"<@{entry}>"
-    return f"**{entry}** (Campfire)"
+    return f"**{escape_markdown(entry)}** (Campfire)"
 
 
 def message_link(row):

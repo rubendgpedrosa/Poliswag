@@ -17,6 +17,7 @@ import discord
 from modules import scan_areas
 from modules.config import Config
 from modules.hundo_confirmation import send_once
+from modules.locale_pt import join_pt
 
 TEMPLATE = "pokedex-100iv"
 
@@ -55,7 +56,7 @@ _RULE_DEFAULTS = {
 }
 
 # Where the switch lives on the site, named as the site names it.
-SETTINGS_WHERE = "pogoleiria.pt/pokedex → Perfil e outras opções"
+SETTINGS_WHERE = "pogoleiria.pt/pokedex → Perfil e definições"
 
 
 # Site key, Poracle geofence, and display name, in display order, from the
@@ -106,7 +107,7 @@ def _zones_line(keys):
     if not names:
         return "Sem zonas ativas."
     return (
-        f"Zonas ativas: {' e '.join(names)}."
+        f"Zonas ativas: {join_pt(names)}."
         if len(names) > 1
         else f"Zona ativa: {names[0]}."
     )
@@ -114,7 +115,7 @@ def _zones_line(keys):
 
 def _joined(keys):
     # Plain: it goes inside an already bold headline (nested ** breaks).
-    return " e ".join(label for key, _geofence, label in _areas() if key in keys)
+    return join_pt(label for key, _geofence, label in _areas() if key in keys)
 
 
 def confirmation_message(row, missing_count=None):
@@ -301,8 +302,8 @@ SELECT p.discord_id, COALESCE(NULLIF(p.trainer_name, ''), p.display_name) AS dis
 FROM trade_player p
 LEFT JOIN (
     SELECT discord_id, COUNT(*) AS ticks, MAX(created_at) AS ticked_at,
-           BIT_XOR(CAST(CONV(SUBSTRING(SHA2(CONCAT(pokemon_id, ':', form_id), 256),
-                                     1, 16), 16, 10) AS UNSIGNED)) AS fingerprint
+           BIT_XOR(CAST(CONV(SUBSTRING(SHA2(CONCAT(pokemon_id, ':', form_id, ':', costume_id),
+                                          256), 1, 16), 16, 10) AS UNSIGNED)) AS fingerprint
     FROM collection_entry WHERE category = 'hundo' GROUP BY discord_id
 ) t ON t.discord_id = p.discord_id
 WHERE p.hundo_dms = 1 OR p.hundo_settings_revision > 0
@@ -320,7 +321,7 @@ SELECT pn.pokemon_id, pn.form_id
 FROM poliswag.pokemon_name pn
 LEFT JOIN pogoleiria.collection_entry ce ON ce.discord_id = %s
   AND ce.category = 'hundo' AND ce.pokemon_id = pn.pokemon_id
-  AND ce.form_id = pn.form_id
+  AND ce.form_id = pn.form_id AND ce.costume_id = 0
 WHERE pn.pokemon_id > 0 AND ce.discord_id IS NULL
   AND (pn.is_costume = 0 OR %s = 1)
 """

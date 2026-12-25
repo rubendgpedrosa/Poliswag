@@ -51,7 +51,7 @@ class EventExclusion(commands.Cog):
 
     @commands.command(
         name="include",
-        brief="Remove um tipo de evento das notificações.",
+        brief="Volta a notificar um tipo de evento excluído.",
         help="Remove um tipo de evento da lista de exclusão. Utilização: include <TIPO_DE_EVENTO>",
     )
     async def include_event(self, ctx, *, event_type):

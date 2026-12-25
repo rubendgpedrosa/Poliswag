@@ -155,6 +155,7 @@ class TradeAnnouncer:
             if str(actor["actor_id"]) == str(actor["holder_id"])
             else actor["wanter_display_name"]
         )
+        actor_name = discord.utils.escape_markdown(str(actor_name))
         mentions = {str(actor_id)}
         lines = []
         for row in rows[:_DETAIL_LIMIT]:

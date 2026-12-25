@@ -382,8 +382,8 @@ class EventNotices:
         week_events = []
 
         for event in events:
-            event_type = event["event_type"].lower()
-            if "battle" in event_type or "league" in event_type:
+            # Only this type: "raid-battles" and "max-battles" belong here.
+            if event["event_type"].lower() == "go-battle-league":
                 continue
             week_events.append(event)
 

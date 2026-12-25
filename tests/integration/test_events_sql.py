@@ -12,6 +12,7 @@ import pytest
 from modules.database_connector import DatabaseConnector
 from modules.event_manager import EventManager
 from modules.event_notices import EventNotices
+from modules.event_store import EventStore
 from modules.utility import Utility
 
 _REAL_CONNECT = pymysql.connect
@@ -191,6 +192,56 @@ async def test_end_only_change_and_excluded_events(store):
         await manager.check_current_events_changes(at_time=datetime(2026, 9, 26, 12))
         is None
     )
+
+
+async def _old_and_running(store, event_type):
+    await store.execute_query_to_database(
+        "INSERT INTO event (name, start, end, event_type) VALUES"
+        " (%s, '2026-01-01 18:00', '2026-01-01 19:00', %s),"
+        " (%s, '2026-01-02 18:00', '2099-01-01 19:00', %s)",
+        (f"{event_type} old", event_type, f"{event_type} running", event_type),
+    )
+    await store.execute_query_to_database(
+        "INSERT INTO excluded_event_type VALUES (%s)", (event_type,)
+    )
+
+
+async def test_excluded_types_are_not_posted(store):
+    manager = bot_for(store).event_manager
+    await _old_and_running(store, "raid-hour")
+    assert await manager.check_current_events_changes() is None
+    for minute in (datetime(2026, 1, 1, 18), datetime(2026, 1, 1, 19)):
+        assert (
+            await manager.check_current_events_changes(at_time=minute, dry_run=True)
+            is None
+        )
+    assert await manager.get_weekly_events() == []
+
+
+async def test_an_included_type_never_posts_what_ended_while_excluded(store):
+    manager = bot_for(store).event_manager
+    for event_type in ("raid-hour", "season", "go-pass"):
+        await _old_and_running(store, event_type)
+
+    def names(changes):
+        return [[e["name"] for e in changes[k]] for k in ("started", "ended")]
+
+    assert await EventStore(store).remove_excluded("raid-hour") == 1
+    changes = await manager.check_current_events_changes()
+    assert names(changes) == [["raid-hour running"], []]
+
+    assert await EventStore(store).clear_excluded() == 2
+    changes = await manager.check_current_events_changes()
+    assert len(changes["started"]) == 3 and changes["ended"] == []
+
+
+async def test_including_a_type_that_was_not_excluded_changes_nothing(store):
+    manager = bot_for(store).event_manager
+    await _old_and_running(store, "raid-hour")
+    await store.execute_query_to_database("DELETE FROM excluded_event_type")
+    assert await EventStore(store).remove_excluded("raid-hour") == 0
+    changes = await manager.check_current_events_changes()
+    assert [e["name"] for e in changes["ended"]] == ["raid-hour old"]
 
 
 async def test_partial_batch_retry_after_restart(store):

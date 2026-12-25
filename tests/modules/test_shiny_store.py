@@ -139,12 +139,18 @@ async def test_record_alert_is_true_only_the_first_time(store, db):
 
 async def test_owned_shiny_uses_the_players_collection_and_pokedex_form(store, db):
     db.get_data_from_database.return_value = [{"owned": 1}]
-    assert await store.owns_shiny(7, 570, 2108) is True
+    assert await store.owns_shiny(7, 570, 2108, 11) is True
     sql = db.get_data_from_database.call_args.args[0]
     assert "collection_entry" in sql and "c.category = 'shiny'" in sql
     assert "COALESCE((SELECT n.form_id FROM pokemon_name" in sql
     assert "n.form_id IN (%s, 0)" in sql
-    assert db.get_data_from_database.call_args.kwargs["params"] == (7, 570, 570, 2108)
+    assert db.get_data_from_database.call_args.kwargs["params"] == (
+        7,
+        570,
+        570,
+        2108,
+        11,
+    )
 
 
 async def test_a_missing_shiny_does_not_suppress_the_alert(store):

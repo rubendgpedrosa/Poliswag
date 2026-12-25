@@ -175,6 +175,21 @@ def test_inactive_rows_are_ignored_everywhere():
 # Registry-derived helpers
 
 
+@pytest.mark.parametrize(
+    "keys, text",
+    [
+        (["leiria"], "Leiria"),
+        (["leiria", "marinha"], "Leiria e Marinha"),
+        (["leiria", "marinha", "batalha"], "Leiria, Marinha e Batalha"),
+    ],
+)
+def test_area_labels_in_a_sentence(keys, text):
+    scan_areas.install(
+        [row(key, n, label=key.title()) for n, key in enumerate(keys, 1)], {}
+    )
+    assert scan_areas.labels_text() == text
+
+
 def test_area_labels_and_alert_roles_come_from_the_registry():
     scan_areas.install(
         [

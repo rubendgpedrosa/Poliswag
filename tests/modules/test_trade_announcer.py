@@ -105,6 +105,14 @@ class TestMessageNamesTheActor:
         _content, embed, _mentions, _collapsed = announcer()._message("2", rows)
         assert "Ana" in embed.description
 
+    def test_a_name_is_text_and_never_a_link(self):
+        name = "[Rui](https://example.com)"
+        for rows in (1, _DETAIL_LIMIT + 1):
+            _, embed, _, _ = announcer()._message(
+                1, [row(holder_display_name=name)] * rows
+            )
+            assert "\\[Rui](" in (embed.title or embed.description)
+
     def test_counts_the_rows_it_collapsed(self):
         rows = [row(wanter_id=100 + i) for i in range(_DETAIL_LIMIT + 1)]
         _content, embed, _mentions, _collapsed = announcer()._message("1", rows)

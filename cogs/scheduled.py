@@ -698,7 +698,7 @@ class Scheduled(commands.Cog):
                 await self.poliswag.QUEST_CHANNEL.send(
                     embed=build_embed(
                         "SCAN DE QUESTS INICIADO!",
-                        f"A recolher quests em {scan_areas.labels(' e ')}...",
+                        f"A recolher quests em {scan_areas.labels_text()}...",
                     )
                 )
             )
@@ -732,14 +732,11 @@ class Scheduled(commands.Cog):
                 "✅ SCAN DE QUESTS CONCLUÍDO!",
                 (
                     "**Concluída a verificação de todas as PokéStops nas áreas de "
-                    f"{scan_areas.labels(' e ')}. Lista de quests finalizada!**\n\n"
+                    f"{scan_areas.labels_text()}. Lista de quests finalizada!**\n\n"
                     f"{area_lines}\n\n"
                     "📋 **Como consultar:**\n" + "\n".join(commands) + "\n"
                 ),
                 footer=f"{datetime.datetime.now().strftime('%d/%m/%Y às %H:%M')}",
-            )
-            await self.poliswag.quest_search.check_tracked(
-                self.poliswag.CONVIVIO_CHANNEL
             )
             await self.poliswag.quest_exporter.export()
             self._last_quest_export = datetime.datetime.now()
@@ -748,6 +745,16 @@ class Scheduled(commands.Cog):
                 {key: data["scanned"] for key, data in progress.items()}
             )
             self._last_progress_embed_state = None
+            # Posted only after the scan is saved as done, or a failure above
+            # would repeat the public post every minute.
+            try:
+                await self.poliswag.quest_search.check_tracked(
+                    self.poliswag.CONVIVIO_CHANNEL
+                )
+            except Exception as e:
+                self.poliswag.utility.log_to_file(
+                    f"Tracked quests post failed: {e}", "ERROR"
+                )
         else:
             state = tuple(data["scanned"] for data in progress.values())
             if (

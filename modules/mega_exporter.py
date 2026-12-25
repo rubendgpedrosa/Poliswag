@@ -1,5 +1,4 @@
 import io
-import json
 import logging
 import time
 from pathlib import Path
@@ -7,6 +6,7 @@ from pathlib import Path
 import requests
 
 from modules.config import Config
+from modules.quest_exporter import QuestExporter
 
 TEMP_EVO_LABELS = {1: "Mega", 2: "Mega X", 3: "Mega Y", 4: "Primal", 5: "Mega Z"}
 GEN_LABELS = {
@@ -35,6 +35,9 @@ def _key_to_pokeapi_slugs(key: str, ndex: int) -> list[str]:
     if name.endswith("-y"):
         base = name[:-2]
         return [f"{base}-mega-y", f"{base}-mega", base, str(ndex)]
+    if name.endswith("-z"):
+        base = name[:-2]
+        return [f"{base}-mega-z", f"{base}-mega", base, str(ndex)]
     return [f"{name}-mega", name, str(ndex)]
 
 
@@ -81,12 +84,18 @@ def _shrink_existing(sprites_dir: Path) -> int:
 
 
 def _fetch_webp(key: str, ndex: int, dest: Path) -> bool:
-    """Fetch official artwork from PokeAPI and save as WebP. Returns True on success."""
+    """Fetch official artwork from PokeAPI and save as WebP. Returns True on success.
+
+    `.skip` means that PokeAPI has no picture. When PokeAPI does not answer,
+    nothing is saved (not the ordinary picture either) and the next export
+    tries again.
+    """
     for slug in _key_to_pokeapi_slugs(key, ndex):
         try:
             r = requests.get(f"{POKEAPI_BASE}/{slug}", timeout=10)
-            if r.status_code != 200:
+            if r.status_code == 404:
                 continue
+            r.raise_for_status()
             url = (
                 r.json()
                 .get("sprites", {})
@@ -96,15 +105,19 @@ def _fetch_webp(key: str, ndex: int, dest: Path) -> bool:
             )
             if not url:
                 continue
-            img_bytes = requests.get(url, timeout=15).content
+            image = requests.get(url, timeout=15)
+            image.raise_for_status()
             from PIL import Image
 
-            img = _small(Image.open(io.BytesIO(img_bytes)))
+            img = _small(Image.open(io.BytesIO(image.content)))
             img.save(dest, "WEBP", quality=80, method=6)
             logging.info(
                 f"MegaExporter: sprite {key} saved via {slug} ({dest.stat().st_size}b)"
             )
             return True
+        except requests.RequestException as e:
+            logging.warning(f"MegaExporter: no answer for {key}/{slug}: {e}")
+            return False
         except Exception as e:
             logging.debug(f"MegaExporter: sprite {key}/{slug} failed: {e}")
     logging.warning(f"MegaExporter: no sprite found for {key}, marking as skip")
@@ -178,9 +191,7 @@ class MegaExporter:
         entries.sort(key=lambda e: (e["ndex"], e["key"]))
 
         # Write JSON
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.output_path, "w", encoding="utf-8") as f:
-            json.dump(entries, f, ensure_ascii=False)
+        QuestExporter._write_json_atomic(self.output_path, entries)
         logging.info(f"MegaExporter: wrote {len(entries)} entries → {self.output_path}")
 
         # Download sprites for any new entries

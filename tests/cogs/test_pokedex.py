@@ -97,6 +97,19 @@ async def test_trocas_reports_closed_dms_and_stores_nothing(cog, poliswag):
     assert "DM" in ctx.send.call_args[1]["embed"].description
 
 
+async def test_a_code_that_was_not_stored_is_taken_back(cog, poliswag):
+    author = member()
+    messages = [MagicMock(delete=AsyncMock()), MagicMock(delete=AsyncMock())]
+    author.send.side_effect = messages
+    poliswag.trade_player_store.upsert.side_effect = RuntimeError("db gone")
+
+    with pytest.raises(RuntimeError):
+        await Pokedex.pokedex.callback(cog, ctx_for(author))
+
+    for message in messages:
+        message.delete.assert_awaited_once()
+
+
 async def test_member_remove_marks_them_as_left(cog, poliswag):
     await cog.on_member_remove(member())
     poliswag.trade_player_store.set_left.assert_awaited_once_with(123)
@@ -122,6 +135,15 @@ async def test_reconcile_passes_the_guild_member_ids(cog, poliswag):
     await cog.reconcile()
 
     poliswag.trade_player_store.reconcile.assert_awaited_once_with({1, 2})
+
+
+async def test_reconcile_waits_for_the_whole_member_list(cog, poliswag):
+    poliswag.guilds = [guild_with(1)]
+    poliswag.guilds[0].chunked = False
+
+    await cog.reconcile()
+
+    poliswag.trade_player_store.reconcile.assert_not_awaited()
 
 
 async def test_trocas_deletes_the_command_message_in_a_channel(cog):

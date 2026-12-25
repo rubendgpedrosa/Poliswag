@@ -27,8 +27,10 @@ UNSET = (
 _DM_CLOSED = (
     "{author} não consegui enviar-te DM. No servidor PoGo Leiria: toca no nome "
     "do servidor → **Privacidade** → liga **Mensagens diretas**. Depois escreve "
-    "`!mbway` outra vez."
+    "o comando outra vez."
 )
+# As the closed-DM reply of !pokedex.
+_DM_CLOSED_SECONDS = 15
 
 
 class Support(commands.Cog):
@@ -59,10 +61,10 @@ class Support(commands.Cog):
                 pass
 
         details = (Config.MBWAY_DETAILS or "").strip()
-        await self._send(ctx, details or UNSET)
-        await self._note_owner(ctx, unset=not details)
+        delivered = await self._send(ctx, details or UNSET)
+        await self._note_owner(ctx, unset=not details, delivered=delivered)
 
-    async def _note_owner(self, ctx, unset):
+    async def _note_owner(self, ctx, unset, delivered):
         """Tells the owner who asked and how many times before.
 
         Runs after the member already has the answer, so a database or DM
@@ -81,23 +83,33 @@ class Support(commands.Cog):
             await user.send(
                 embed=build_embed(
                     "PEDIDO DE MB WAY",
-                    owner_text(ctx.author, tally, where_text(ctx), unset=unset),
+                    owner_text(
+                        ctx.author,
+                        tally,
+                        where_text(ctx),
+                        unset=unset,
+                        delivered=delivered,
+                    ),
                 )
             )
         except Exception as exc:  # noqa: BLE001 - never break the member's flow
             print(f"MbWay: não avisei o dono ({exc})")
 
     async def _send(self, ctx, text):
+        """Whether the DM arrived."""
         embed = build_embed("APOIO POR MB WAY", text)
         try:
             await ctx.author.send(embed=embed)
+            return True
         except discord.Forbidden:
             await ctx.send(
                 embed=build_embed(
-                    "APOIO POR MB WAY",
+                    "MENSAGENS DIRETAS",
                     _DM_CLOSED.format(author=ctx.author.mention),
-                )
+                ),
+                delete_after=_DM_CLOSED_SECONDS,
             )
+            return False
 
 
 async def setup(poliswag):

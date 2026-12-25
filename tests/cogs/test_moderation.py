@@ -185,18 +185,27 @@ class TestOnMessageDelete:
     async def test_regular_deletion_sends_audit_embed(self, cog):
         msg = self._msg(5, 123)
         msg.content = "hey"
+        msg.author.__str__.return_value = "spam_bot"
         await cog.on_message_delete(msg)
         cog.poliswag.utility.send_embed_to_channel.assert_awaited_once()
         channel, embed = cog.poliswag.utility.send_embed_to_channel.call_args.args
         assert channel is cog.poliswag.MOD_CHANNEL
-        assert embed.fields[0].value == "hey"
+        assert embed.description == "**spam\\_bot**\nhey"
+
+    async def test_a_long_message_is_reported_in_full(self, cog):
+        msg = self._msg(5, 123)
+        msg.content = "a" * 4000
+        await cog.on_message_delete(msg)
+        _, embed = cog.poliswag.utility.send_embed_to_channel.call_args.args
+        assert msg.content in embed.description
+        assert all(len(field.value) <= 1024 for field in embed.fields)
 
     async def test_empty_content_uses_placeholder_text(self, cog):
         msg = self._msg(5, 123)
         msg.content = ""
         await cog.on_message_delete(msg)
         _, embed = cog.poliswag.utility.send_embed_to_channel.call_args.args
-        assert embed.fields[0].value == "*(sem texto)*"
+        assert embed.description.endswith("*(sem texto)*")
 
     async def test_image_attachment_is_set_as_embed_image(self, cog):
         msg = self._msg(5, 123)
@@ -225,7 +234,7 @@ class TestOnMessageDelete:
         await cog.on_message_delete(msg)
         embed, files = self._sent(cog)
         assert embed.image.url is None
-        assert "📎 report.pdf" in embed.fields[1].value
+        assert "📎 report.pdf" in embed.fields[0].value
         assert [f.filename for f in files] == ["report.pdf"]
 
     async def test_mixed_attachments_embeds_image_and_lists_the_rest(self, cog):
@@ -237,8 +246,8 @@ class TestOnMessageDelete:
         await cog.on_message_delete(msg)
         embed, files = self._sent(cog)
         assert embed.image.url == "attachment://photo.png"
-        assert "report.pdf" in embed.fields[1].value
-        assert "photo.png" not in embed.fields[1].value
+        assert "report.pdf" in embed.fields[0].value
+        assert "photo.png" not in embed.fields[0].value
         assert sorted(f.filename for f in files) == ["photo.png", "report.pdf"]
 
     async def test_an_attachment_already_gone_is_marked_not_linked(self, cog):
@@ -250,7 +259,7 @@ class TestOnMessageDelete:
         embed, files = self._sent(cog)
         assert embed.image.url is None
         assert files == []
-        assert "❌ photo.png (não recuperado)" in embed.fields[1].value
+        assert "❌ photo.png (não recuperado)" in embed.fields[0].value
 
     async def test_too_big_to_reupload_is_not_downloaded(self, cog):
         msg = self._msg(5, 123)
@@ -261,7 +270,7 @@ class TestOnMessageDelete:
         await cog.on_message_delete(msg)
         big.read.assert_not_awaited()
         embed, _ = self._sent(cog)
-        assert "❌ video.mp4 (não recuperado)" in embed.fields[1].value
+        assert "❌ video.mp4 (não recuperado)" in embed.fields[0].value
 
 
 class TestLoadTrapBanCount:
@@ -415,7 +424,7 @@ class TestOnMessageTrap:
         cog.poliswag.utility.send_embed_to_channel.assert_awaited_once()
         channel, embed = cog.poliswag.utility.send_embed_to_channel.call_args.args
         assert channel is cog.poliswag.MOD_CHANNEL
-        assert "efectuado" in embed.fields[0].value
+        assert "das últimas 24h" in embed.fields[0].value
         assert "buy crypto now" in embed.fields[0].value
 
     async def test_no_mod_channel_is_a_noop(self, cog):

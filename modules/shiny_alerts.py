@@ -71,8 +71,9 @@ WHERE pokemon_id = %s AND form_id = %s AND `count` > 0 LIMIT 1
 def link_message(row):
     """The one DM a pilot user gets when the linker is done with their code."""
     if row["status"] == "linked":
+        name = discord.utils.escape_markdown(str(row["trainer_name"]))
         return (
-            f"✨ O teu código ficou associado ao treinador **{row['trainer_name']}**."
+            f"✨ O teu código ficou associado ao treinador **{name}**."
             "\n-# Não és tu? Escreve `!shiny remover` e envia o código certo."
         )
     return (
@@ -390,7 +391,10 @@ class ShinyAlerts:
             not spawn.get("predicted_background")
             and not recipient.get("shiny_notify_all")
             and await self.store.owns_shiny(
-                discord_id, spawn["pokemon_id"], spawn["form_id"]
+                discord_id,
+                spawn["pokemon_id"],
+                spawn["form_id"],
+                spawn.get("costume") or 0,
             )
         )
         if not wants_alert(recipient, spawn, owned):

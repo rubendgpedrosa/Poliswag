@@ -237,6 +237,10 @@ class TestIsQuestRelevant:
         quest = self._leiria_quest(quest_reward_type=1)
         assert qs.is_quest_relevant(quest, "experience", [], [], area="leiria") is True
 
+    def test_stardust_special_case(self, qs):
+        quest = self._leiria_quest(quest_reward_type=3)
+        assert qs.is_quest_relevant(quest, "stardust", [], [], area="leiria") is True
+
     def test_location_irrelevant_returns_false(self, qs):
         quest = self._leiria_quest(lon="-8.9")  # marinha
         assert qs.is_quest_relevant(quest, "catch", [], [], area="leiria") is False
@@ -293,6 +297,23 @@ class TestAddQuestToFoundQuests:
             "Catch 5 Pokémon",
             "Catch 10 Pokémon",
         }
+
+    def test_same_stop_with_different_amounts_is_preserved(self, qs):
+        found = []
+        stop = {"name": "Stop A", "lat": 39.7, "lon": -8.8, "quest_slug": "r.png"}
+        title = "quest_catch_pokemon"
+        qs.add_quest_to_found_quests(
+            found, stop | {"quest_title": title, "quest_reward_amount": 3}
+        )
+        qs.add_quest_to_found_quests(
+            found,
+            stop
+            | {
+                "alternative_quest_title": title,
+                "alternative_quest_reward_amount": 10,
+            },
+        )
+        assert len(found[0]["quests"]) == 2
 
     def test_same_stop_with_different_rewards_is_preserved(self, qs):
         found = []
@@ -402,7 +423,39 @@ class TestMasterfileName:
         assert qs._masterfile_name("items", "1") == ""
 
 
+def only_group(groups, slug):
+    """The one group in ``groups``, which must show ``slug`` as its picture."""
+    (((picture, _title, _amount), group),) = groups.items()
+    assert picture == slug
+    return group
+
+
 class TestGroupPokestopsByReward:
+    def test_other_task_or_amount_is_another_group(self, qs):
+        def stop(name, amount):
+            return {
+                "name": name,
+                "quest_slug": "reward/item/1.png",
+                "quest_reward_type": 2,
+                "quest_reward_amount": amount,
+                "quest_item_id": 1,
+            }
+
+        found = [
+            {"quest_title": "Catch 5", "quests": [stop("A", 3), stop("B", 10)]},
+            {"quest_title": "Win 3 raids", "quests": [stop("C", 10)]},
+            {"quest_title": "Catch 5", "quests": [stop("D", 3)]},
+        ]
+        shown = [
+            (g["title"], g["reward_text"], [p["name"] for p in g["pokestops"]])
+            for g in qs.group_pokestops_by_reward(found).values()
+        ]
+        assert shown == [
+            ("Catch 5", "3x Poké Ball", ["A", "D"]),
+            ("Catch 5", "10x Poké Ball", ["B"]),
+            ("Win 3 raids", "10x Poké Ball", ["C"]),
+        ]
+
     def test_item_reward_sets_reward_text(self, qs):
         found = [
             {
@@ -418,8 +471,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert "reward/item/1.png" in groups
-        assert groups["reward/item/1.png"]["reward_text"] == "3x Poké Ball"
+        assert only_group(groups, "reward/item/1.png")["reward_text"] == "3x Poké Ball"
 
     def test_item_reward_with_string_masterfile_entry(self, qs):
         # item id 2 ("Great Ball") is a plain string in the fixture masterfile,
@@ -438,7 +490,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert groups["reward/item/2.png"]["reward_text"] == "5x Great Ball"
+        assert only_group(groups, "reward/item/2.png")["reward_text"] == "5x Great Ball"
 
     def test_item_reward_with_unknown_item_id_sets_no_text(self, qs):
         # item id 999 is not present in the fixture masterfile at all, so
@@ -457,7 +509,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert "reward_text" not in groups["reward/item/999.png"]
+        assert "reward_text" not in only_group(groups, "reward/item/999.png")
 
     def test_stardust_reward(self, qs):
         found = [
@@ -473,7 +525,9 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert groups["reward/stardust/0.png"]["reward_text"] == "500 Stardust"
+        assert (
+            only_group(groups, "reward/stardust/0.png")["reward_text"] == "500 Stardust"
+        )
 
     def test_candy_reward_with_dict_pokemon(self, qs):
         found = [
@@ -490,7 +544,10 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert groups["reward/candy/25.png"]["reward_text"] == "3 Pikachu Candy"
+        assert (
+            only_group(groups, "reward/candy/25.png")["reward_text"]
+            == "3 Pikachu Candy"
+        )
 
     def test_candy_reward_with_string_masterfile_entry(self, qs):
         # pokemon id 150 ("Mewtwo") is a plain string in the fixture
@@ -509,7 +566,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert groups["reward/candy/150.png"]["reward_text"] == "3 Candy"
+        assert only_group(groups, "reward/candy/150.png")["reward_text"] == "3 Candy"
 
     def test_pokemon_encounter_reward(self, qs):
         found = [
@@ -525,7 +582,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert groups["pokemon/25.png"]["reward_text"] == "Pikachu"
+        assert only_group(groups, "pokemon/25.png")["reward_text"] == "Pikachu"
 
     def test_pokemon_encounter_with_string_entry(self, qs):
         found = [
@@ -541,7 +598,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert groups["pokemon/150.png"]["reward_text"] == "Mewtwo"
+        assert only_group(groups, "pokemon/150.png")["reward_text"] == "Mewtwo"
 
     def test_mega_energy_reward(self, qs):
         found = [
@@ -559,7 +616,7 @@ class TestGroupPokestopsByReward:
         ]
         groups = qs.group_pokestops_by_reward(found)
         assert (
-            groups["reward/mega_energy/25.png"]["reward_text"]
+            only_group(groups, "reward/mega_energy/25.png")["reward_text"]
             == "50 Pikachu Mega Energy"
         )
 
@@ -581,7 +638,7 @@ class TestGroupPokestopsByReward:
         ]
         groups = qs.group_pokestops_by_reward(found)
         assert (
-            groups["reward/mega_energy/150.png"]["reward_text"]
+            only_group(groups, "reward/mega_energy/150.png")["reward_text"]
             == "50 Mewtwo Mega Energy"
         )
 
@@ -602,7 +659,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert "reward_text" not in groups["reward/mega_energy/999.png"]
+        assert "reward_text" not in only_group(groups, "reward/mega_energy/999.png")
 
     def test_experience_reward(self, qs):
         found = [
@@ -618,7 +675,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert groups["reward/experience/0.png"]["reward_text"] == "1000 XP"
+        assert only_group(groups, "reward/experience/0.png")["reward_text"] == "1000 XP"
 
     def test_quest_without_slug_is_skipped(self, qs):
         found = [
@@ -652,7 +709,7 @@ class TestGroupPokestopsByReward:
             }
         ]
         groups = qs.group_pokestops_by_reward(found)
-        assert len(groups["reward/candy/25.png"]["pokestops"]) == 2
+        assert len(only_group(groups, "reward/candy/25.png")["pokestops"]) == 2
 
 
 # --- load_translation_data / load_masterfile_data / name_map helpers ----------
@@ -973,8 +1030,7 @@ class TestCheckTracked:
         channel = MagicMock()
         channel.send = AsyncMock()
         await qs.check_tracked(channel)
-        # Header was sent, but no summary embeds.
-        assert channel.send.await_count == 1
+        channel.send.assert_not_awaited()
         log_msgs = [c.args[0] for c in qs.poliswag.utility.log_to_file.call_args_list]
         assert any("Nenhuma quest" in m for m in log_msgs)
 
@@ -1024,6 +1080,7 @@ class TestCheckTracked:
         channel.send = AsyncMock()
         await qs.check_tracked(channel)
         # Header send plus two summary invocations (leiria + marinha).
+        channel.send.assert_awaited_once()
         assert build_summary.await_count == 2
 
 

@@ -29,6 +29,7 @@ from pathlib import Path
 import aiohttp
 
 from modules.config import Config
+from modules.locale_pt import join_pt
 
 REFRESH_SECONDS = 600
 # After a failed refresh, wait this long before hammering Dragonite again.
@@ -250,6 +251,11 @@ def short_label(key) -> str:
 
 def labels(separator=" · ") -> str:
     return separator.join(row["label"] for row in _rows if row["active"])
+
+
+def labels_text() -> str:
+    """The active areas as part of a sentence: 'A, B e C'."""
+    return join_pt(row["label"] for row in _rows if row["active"])
 
 
 def alert_roles() -> list[str]:

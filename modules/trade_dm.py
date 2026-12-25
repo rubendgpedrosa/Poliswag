@@ -36,6 +36,10 @@ _RECIPIENTS_PER_TICK = 20
 # Trainers per message, and Pokémon per line.
 _HOLDERS_PER_DM = 5
 _ITEMS_PER_LINE = 4
+# Discord's limit for a message, and its answers that a retry cannot change:
+# a refused message, closed DMs, an account that is gone.
+_MESSAGE_CHARS = 2000
+_REFUSED = (400, 403, 404)
 ORIGIN_TAG = "o=pokedex-dm"
 
 # A spare nobody has been told about, whose holder the recipient could give
@@ -101,8 +105,21 @@ def items_line(rows):
 
 
 def message(holders):
-    """One DM for one recipient. `holders`: [(holder_id, name, gives, wants)]."""
-    shown = holders[:_HOLDERS_PER_DM]
+    """One DM for one recipient. `holders`: [(holder_id, name, gives, wants)].
+    With very long names fewer trainers are written out, so Discord takes it."""
+    for count in range(min(len(holders), _HOLDERS_PER_DM), 0, -1):
+        text = _message(holders, count)
+        if len(text) <= _MESSAGE_CHARS:
+            break
+    return text[:_MESSAGE_CHARS]
+
+
+def _message(holders, count):
+    # The player chose the name: shown as text, never as markdown or a link.
+    shown = [
+        (holder_id, discord.utils.escape_markdown(str(name)), gives, wants)
+        for holder_id, name, gives, wants in holders[:count]
+    ]
     title = (
         f"🔄 Tens uma troca nova com **{shown[0][1]}**"
         if len(holders) == 1
@@ -119,10 +136,10 @@ def message(holders):
         parts.append("\n".join(block))
     if len(holders) > len(shown):
         parts.append(
-            f"E mais {len(holders) - len(shown)}: <{base}/procurar?filtro=mutuais&{ORIGIN_TAG}>"
+            f"E mais {len(holders) - len(shown)}: <{base}/procurar?{ORIGIN_TAG}>"
         )
     parts.append(
-        "-# Para não receberes estas mensagens: Pokédex › Perfil e outras opções."
+        "-# Para não receberes estas mensagens: Pokédex › Perfil e definições."
     )
     return "\n\n".join(parts)
 
@@ -154,9 +171,11 @@ class TradeDM:
                     allowed_mentions=discord.AllowedMentions.none(),
                     suppress_embeds=True,
                 )
-            except (discord.Forbidden, discord.NotFound) as e:
-                # DMs closed, or the account is gone: recorded anyway, or it
-                # would be retried every minute for ever.
+            except discord.HTTPException as e:
+                if e.status not in _REFUSED:
+                    raise
+                # Recorded anyway, or it would be retried every minute for
+                # ever and hold up everyone after it.
                 self.poliswag.utility.log_to_file(
                     f"Trade DM to {recipient_id} not delivered: {e}"
                 )

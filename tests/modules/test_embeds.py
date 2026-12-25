@@ -154,12 +154,12 @@ class TestBuildTrackedSummaryEmbeds:
         channel.send = capture
 
         reward_groups = {
-            "reward/item/1.png": {
+            ("reward/item/1.png", "Poké Balls", 3): {
                 "title": "Poké Balls",
                 "reward_text": "3x Poké Ball",
                 "pokestops": [{"name": "A"}, {"name": "B"}],
             },
-            "pokemon/25.png": {
+            ("pokemon/25.png", "Pikachu", ""): {
                 "title": "Pikachu",
                 "reward_text": "Pikachu",
                 "pokestops": [{"name": "C"}],
@@ -181,7 +181,7 @@ class TestBuildTrackedSummaryEmbeds:
         channel = MagicMock()
         channel.send = AsyncMock()
         reward_groups = {
-            "reward/stardust/0.png": {
+            ("reward/stardust/0.png", "Stardust", 500): {
                 "title": "Stardust",
                 "pokestops": [{"name": "A"}],
             }

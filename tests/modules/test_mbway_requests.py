@@ -48,6 +48,12 @@ class TestOwnerText:
         assert "12/10/2026" in text
         assert "no canal #geral" in text
 
+    def test_the_name_is_text_and_never_a_link(self):
+        member = author()
+        member.display_name = "[A](https://example.com)"
+        text = owner_text(member, {"requests": 1}, "por mensagem direta")
+        assert "**\\[A](" in text
+
     def test_unset_details_are_reported_as_the_revolut_answer(self):
         text = owner_text(author(), {"requests": 1}, "por mensagem direta", unset=True)
         assert "Revolut" in text

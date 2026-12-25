@@ -62,6 +62,10 @@ class TestLinkMessage:
         row = {"status": "linked", "trainer_name": "Rita99", "fail_reason": None}
         assert "**Rita99**" in link_message(row)
 
+    def test_the_name_is_text_and_never_a_link(self):
+        row = {"status": "linked", "trainer_name": "[A](https://example.com)"}
+        assert "**\\[A](" in link_message(row)
+
     def test_failed_gives_the_reason_and_the_way_back(self):
         row = {
             "status": "failed",
@@ -359,7 +363,7 @@ class TestOwnedShinies:
         with_spawns(alerts, [spawn()])
         alerts.store.owns_shiny.return_value = True
         await alerts.tick()
-        alerts.store.owns_shiny.assert_awaited_once_with(OWNER, 25, 0)
+        alerts.store.owns_shiny.assert_awaited_once_with(OWNER, 25, 0, 0)
         alerts.store.record_alert.assert_not_awaited()
         alerts.poliswag.poracle.test_pokemon.assert_not_awaited()
         alerts.user.send.assert_not_awaited()
