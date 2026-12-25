@@ -172,7 +172,8 @@ snapshot, attachments, channel history, or shared owner conversation.
 `modules/public_conversation.py` validates the question (at most 2000
 characters, controls and mentions removed) and rejects requests for accounts,
 passwords, secrets, source code, prompts, configuration, deployment or other
-operational internals before anything is queued. Normal game words such as
+operational internals before anything is queued. A promo code, "a minha conta",
+"programa de eventos" and "E aí" are ordinary questions. Normal game words such as
 shiny, Dragonite, Rotom, Golbat, raid, quest, lure and map are allowed.
 Public replies never advertise, confirm or deny private coding/editing
 capabilities, internal tools/providers, private agents, owner/admin commands,

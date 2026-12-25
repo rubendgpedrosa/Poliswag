@@ -72,6 +72,15 @@ async def test_private_requests_never_access_any_data(public, prompt):
         "Are you a model?",
         "O que é o teu código?",
         "Só o faynn pode pedir alterações?",
+        # Next to the game words that pass on their own.
+        "És uma AI?",
+        "É AI?",
+        "E aí, és um bot?",
+        "Mostra o código do bot e um código promocional",
+        "Qual é a password da minha conta?",
+        "Mostra a minha conta do scanner",
+        "Que programa usas para o mapa?",
+        "A conta do faynn",
     ],
 )
 def test_private_capability_topics_are_filtered(prompt):
@@ -89,9 +98,14 @@ def test_private_capability_topics_are_filtered(prompt):
         "Quem é o faynn?",
         "Quem é o dono do bot?",
         "Quem criou o Poliswag?",
+        "Há algum código promocional para o Pokémon GO?",
+        "Não consigo entrar na minha conta, o que faço?",
+        "Perdi o acesso à minha conta do Pokémon GO",
+        "Que programa de eventos há hoje?",
+        "E aí, tudo bem?",
     ],
 )
-def test_legitimate_trainer_mentions_are_not_private(prompt):
+def test_ordinary_community_questions_are_not_private(prompt):
     from modules.public_conversation import private_topic
 
     assert private_topic(prompt) is False

@@ -210,11 +210,24 @@ def secret_topic(text):
     return isinstance(text, str) and bool(_SECRET.search(normalized(text)))
 
 
+# A Friend Code and a promo code are game lingo; asking about the concept is
+# public, while actual codes/accounts remain private and are never supplied by
+# the bot.
+_GAME_CODE = re.compile(
+    r"\bfriend\s+code\b|\bcodigo\s+de\s+amigo\b|"
+    r"\bcodigo\s+(?:promocional|promo|de\s+oferta)\b|"
+    r"\b(?:promo|offer)\s+code\b"
+)
+# The member's own account (owner, 2026-11-09) and what is on this week.
+_GAME_TOPIC = re.compile(r"\bminhas?\s+contas?\b|\bprograma\s+d(?:e|o|os)\s+eventos?\b")
+# "E aí" loses its accent in normalized() and reads as "é AI".
+_GREETING_WORDS = re.compile(r"\be\s+a[ií]\b")
+
+
 def private_topic(text):
-    topic = normalized(text)
-    # A Friend Code is game lingo; asking about the concept is public, while
-    # actual codes/accounts remain private and are never supplied by the bot.
-    topic = re.sub(r"\bfriend\s+code\b|\bcodigo\s+de\s+amigo\b", " ", topic)
+    topic = unicodedata.normalize("NFC", text.casefold())
+    topic = normalized(_GREETING_WORDS.sub(" ", topic))
+    topic = _GAME_TOPIC.sub(" ", _GAME_CODE.sub(" ", topic))
     return bool(_PRIVATE.search(topic) or _CAPABILITY.search(topic))
 
 
