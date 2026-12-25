@@ -508,6 +508,28 @@ class TestEnsureWifi:
         assert device_manager._heal_wifi.await_count == 2
         device_manager._notify.assert_awaited_once()
 
+    @pytest.mark.parametrize(
+        ("healed", "card_open", "notices"),
+        [(True, True, 1), (False, True, 2), (False, False, 1)],
+    )
+    async def test_the_scanner_card_closes_when_the_link_is_back(
+        self, device_manager, mocker, healed, card_open, notices
+    ):
+        mocker.patch("modules.device_manager.incident_open", return_value=card_open)
+        self._prime(device_manager, mocker, False)
+        device_manager._heal_wifi = AsyncMock(return_value=healed)
+        for _ in range(device_manager.WIFI_DEAD_AFTER):
+            await device_manager.ensure_wifi()
+        assert device_manager._notify.await_args.kwargs == {"up": healed}
+
+        device_manager.wifi_link_ok = AsyncMock(return_value=True)
+        await device_manager.ensure_wifi()
+        await device_manager.ensure_wifi()
+        assert device_manager._notify.await_count == notices
+        if card_open:
+            assert device_manager._notify.await_args.kwargs == {"up": True}
+            assert "link recuperado" in device_manager._notify.await_args.args[0]
+
     async def test_never_reboots(self, device_manager, mocker):
         self._prime(device_manager, mocker, False)
         device_manager.reboot = AsyncMock()

@@ -142,6 +142,7 @@ class StackRecovery(LoggingMixin):
                 self._recovery_attempts
                 or self._wait_announced
                 or self._session_wait_announced
+                or self._game_update_announced
             ):
                 await self._announce_recovered(now - self._red_since)
             self._red_since = None

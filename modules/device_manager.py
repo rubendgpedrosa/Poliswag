@@ -7,7 +7,7 @@ from modules.cached_bool_setting import CachedBoolSetting
 from modules.config import Config
 from modules.embeds import status_embed
 from modules.logging_mixin import LoggingMixin
-from modules.scanner_notice import post_scanner_status
+from modules.scanner_notice import incident_open, post_scanner_status
 from modules.state_store import StateFile, still_running
 
 
@@ -56,6 +56,8 @@ class DeviceManager(LoggingMixin):
         self._adb_silent = False
         self._wifi_dead_streak = 0
         self._wifi_heal_announced = False
+        # The scanner card says "ainda em baixo" and waits for the link.
+        self._wifi_card_open = False
         # The offline episode survives a restart, so the 15 minutes before
         # the first alert are not counted again and the mods still hear the
         # phone came back.
@@ -68,6 +70,7 @@ class DeviceManager(LoggingMixin):
                 saved.get("last_notification_time") or 0
             )
             self._wifi_heal_announced = bool(saved.get("wifi_heal_announced"))
+            self._wifi_card_open = bool(saved.get("wifi_card_open"))
 
     def _remember(self) -> None:
         """Write the open episode down (nothing while the phone is fine)."""
@@ -79,6 +82,7 @@ class DeviceManager(LoggingMixin):
                 "offline_since": self._offline_since,
                 "last_notification_time": self._last_notification_time,
                 "wifi_heal_announced": self._wifi_heal_announced,
+                "wifi_card_open": self._wifi_card_open,
                 "seen_at": time.time(),
             }
         )
@@ -400,6 +404,10 @@ class DeviceManager(LoggingMixin):
         if ok:
             self._wifi_dead_streak = 0
             self._wifi_heal_announced = False
+            if self._wifi_card_open:
+                self._wifi_card_open = False
+                if incident_open():  # "Mapa de volta" may have closed it
+                    await self._announce_wifi_heal(True)
             return
         self._wifi_dead_streak += 1
         if self._wifi_dead_streak < self.WIFI_DEAD_AFTER:
@@ -408,14 +416,20 @@ class DeviceManager(LoggingMixin):
         self._wifi_dead_streak = 0
         if not self._wifi_heal_announced:
             self._wifi_heal_announced = True
-            state = "recuperado" if healed else "ainda em baixo"
-            await self._notify(
-                "📶 Wi-Fi do telemóvel do scanner morto — reiniciei o rádio Wi-Fi; "
-                f"link {state}."
-            )
+            self._wifi_card_open = not healed
+            await self._announce_wifi_heal(healed)
 
-    async def _notify(self, message: str) -> None:
-        """Post `message` as an embed in the mod channel if it's available."""
+    async def _announce_wifi_heal(self, healed: bool) -> None:
+        state = "recuperado" if healed else "ainda em baixo"
+        await self._notify(
+            "📶 Wi-Fi do telemóvel do scanner morto — reiniciei o rádio Wi-Fi; "
+            f"link {state}.",
+            up=healed,
+        )
+
+    async def _notify(self, message: str, *, up: bool | None = None) -> None:
+        """Post `message` as an embed in the mod channel if it's available.
+        `up` True closes the scanner card's incident; None: a 🟢 message does."""
         try:
             channel = self.poliswag.MOD_CHANNEL
             if channel:
@@ -423,7 +437,7 @@ class DeviceManager(LoggingMixin):
                     self.poliswag,
                     channel,
                     status_embed("Telemóvel do scanner", message),
-                    up=message.startswith("🟢"),
+                    up=message.startswith("🟢") if up is None else up,
                 )
         except Exception as e:
             self._log(f"Failed to send device notification: {e}")

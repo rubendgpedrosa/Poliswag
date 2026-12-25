@@ -37,6 +37,11 @@ def _save(state):
     tmp.replace(path)
 
 
+def incident_open() -> bool:
+    """Does the card still say "Em baixo desde"?"""
+    return "down_since" in _load()
+
+
 def _clock(epoch):
     return datetime.fromtimestamp(epoch, _LISBON).strftime("%d/%m às %H:%M")
 

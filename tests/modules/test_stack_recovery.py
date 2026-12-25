@@ -607,6 +607,17 @@ class TestGameUpdated:
         stack_recovery.recreate_services.assert_not_called()
 
     @pytest.mark.usefixtures("no_compose")
+    async def test_the_mods_hear_the_map_is_back(self, stack_recovery, mocker):
+        stack_recovery.poliswag.device_manager.phone_health = AsyncMock(
+            return_value=("game_updated", "Pokémon GO 0.435.1 instalado")
+        )
+        mocker.patch("modules.stack_recovery.notify_owner", new=AsyncMock())
+        stack_recovery._notify = AsyncMock()
+        await _tick(stack_recovery, mocker, 1000, NO_WORKERS)
+        await _tick(stack_recovery, mocker, 1060, (False, 32))
+        assert stack_recovery._notify.await_args.args[0] == "🟢 Mapa de volta"
+
+    @pytest.mark.usefixtures("no_compose")
     async def test_scanning_remembers_the_game_build(self, stack_recovery, mocker):
         await _tick(stack_recovery, mocker, 1000, (False, 32))
         stack_recovery.poliswag.device_manager.remember_working_version.assert_awaited_once()
