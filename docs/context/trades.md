@@ -27,7 +27,7 @@ Source: `modules/trade_digest.py`, `modules/trade_dm.py`, `modules/trade_announc
 ## Trade DMs
 - `trade_dm.tick()` runs every minute. A player gets a DM when someone adds an unconditional spare they are missing (derived want: a `collecting` category with no `collection_entry` tick; costumes only when `show_costumes = 1`), **and** they have an unconditional spare that holder is missing. The spare's owner is not messaged.
 - Legacy conditional spares (`trade_for_category IS NOT NULL`) are ignored. The 60 s cutoff lets the site's tick+spare transaction settle. `trade_player.trade_dms` (site switch, default on) gates it; `trade_dm_notice` prevents repeats; the watermark `last_trade_dm_at` advances only after a tick that finished everyone, at most 20 recipients per tick.
-- Message: "Tens uma troca nova com …", per holder `Tem para ti: …` / `Quer de ti: …`, a profile link `?o=pokedex-dm`, and the opt-out hint (Pokédex › Perfil e definições). DMs closed are logged and recorded (never retried forever).
+- Message: "Tens uma troca nova com …", per holder `Tem para ti: …` / `Quer de ti: …`, a profile link `?o=pokedex-dm`, and the opt-out hint (Pokédex › Perfil e definições). The text stays below 2000 characters: with very long names, fewer trainers are written out. A DM that Discord refuses (400, 403, 404: closed DMs, account gone) is logged and recorded, and the next recipient follows. Other errors stop the tick, and the next tick tries again.
 
 ## `!stats` trade numbers
 - `modules/trade_stats.py` feeds the owner's `!stats` embed: entries/users/have/want counts for the window, plus the 100IV-DM availability summary (`active` / `leiria` / `marinha` / `waiting` / `dms_closed` / `unhealthy`) using `hundo_alerts`' own rule. It never exposes identities.

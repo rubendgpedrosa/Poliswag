@@ -6,6 +6,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
+import pytest
 
 from modules import trade_dm
 from modules.trade_dm import TradeDM, message
@@ -54,6 +55,13 @@ class TestMessage:
         two = message([("1", name, [give()], []), ("2", "_A_", [give()], [])])
         assert "**\\[Rita](" in one and "**\\[Rita](" in two
         assert "**\\_A\\_**" in two
+
+    def test_long_names_never_pass_discords_limit(self):
+        long = [give(i, "P" * 100) for i in range(4)]
+        text = message([(str(i), "T" * 32, long, long) for i in range(5)])
+        assert len(text) <= 2000
+        assert "**" + "T" * 32 + "**" in text
+        assert "E mais" in text and "Perfil e definições" in text
 
     def test_long_lines_say_how_many_more(self):
         gives = [give(i, f"P{i}") for i in range(1, 7)]
@@ -109,6 +117,25 @@ class TestTick:
         asyncio.run(sender.tick())
         sender._record_notices.assert_called_once()
         sender._advance_watermark.assert_called_once()
+
+    def test_a_refused_dm_does_not_stop_the_next_one(self):
+        sender, user = dm([give(recipient_id=2), give(recipient_id=3)])
+        user.send.side_effect = [
+            discord.HTTPException(MagicMock(status=400), "Invalid Form Body"),
+            None,
+        ]
+        asyncio.run(sender.tick())
+        assert user.send.await_count == 2
+        assert sender._record_notices.call_count == 2
+        sender._advance_watermark.assert_called_once()
+
+    def test_a_discord_outage_is_retried(self):
+        sender, user = dm([give()])
+        user.send.side_effect = discord.HTTPException(MagicMock(status=503), "down")
+        with pytest.raises(discord.HTTPException):
+            asyncio.run(sender.tick())
+        sender._record_notices.assert_not_called()
+        sender._advance_watermark.assert_not_called()
 
     def test_past_the_cap_the_watermark_waits(self):
         rows = [give(recipient_id=r) for r in range(trade_dm._RECIPIENTS_PER_TICK + 1)]
