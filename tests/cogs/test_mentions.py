@@ -525,6 +525,48 @@ async def test_moderation_name_without_tag_answers_only_when_for_it(
         context.reply.assert_not_awaited()
 
 
+async def test_moderation_talk_does_not_use_up_the_tags_cooldown(cog, monkeypatch):
+    monkeypatch.setattr(Config, "MOD_CHANNEL_ID", 555)
+    cog.channel_history = AsyncMock(return_value=[])
+    cog.staff_unprompted = AsyncMock()
+    cog.public.reply = AsyncMock(return_value="Nunca!")
+
+    def staff(text):
+        context = ctx(text)
+        context.channel.id = context.message.channel.id = 555
+        context.message.reference = None
+        return context
+
+    for _ in range(6):
+        assert await cog.handle(staff("poliswag, achas?"))
+    tagged = staff("<@456> estás de greve?")
+    assert await cog.handle(tagged)
+    assert tagged.reply.call_args.args == ("Nunca!",)
+
+
+@pytest.mark.parametrize(
+    ("text", "sent"),
+    [
+        ("já viste todas as quests de hoje?", False),
+        ("poliswag, lista de quests", True),
+        ("<@456> lista de quests", True),
+    ],
+)
+async def test_moderation_gets_a_list_only_when_poliswag_is_asked(
+    cog, monkeypatch, text, sent
+):
+    monkeypatch.setattr(Config, "MOD_CHANNEL_ID", 555)
+    context = ctx(text)
+    context.channel.id = context.message.channel.id = 555
+    context.message.reference = None
+    cog.channel_history = AsyncMock(return_value=[])
+    cog.staff_unprompted = AsyncMock()
+    cog.send_dump = AsyncMock()
+    assert await cog.handle(context)
+    assert cog.send_dump.await_count == sent
+    assert cog.staff_unprompted.await_count == (not sent)
+
+
 async def test_moderation_tag_still_always_answers(cog, monkeypatch):
     monkeypatch.setattr(Config, "MOD_CHANNEL_ID", 555)
     context = ctx("<@456> estás de greve?")

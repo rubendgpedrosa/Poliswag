@@ -50,6 +50,7 @@ from modules.mention_rules import (
     directed_mention,
     named_in_staff_channel,
     replied_bot_message,
+    says_the_name,
 )
 from modules.permissions import is_owner
 from modules.pokemon_sprites import LARGE_SPRITE_BASE, pokemon_sprite_url
@@ -163,14 +164,20 @@ class Mentions(commands.Cog):
             or ctx.author.guild.id != ctx.guild.id
         ):
             return True
-        if not self.limiter.allow(ctx.guild.id, ctx.author.id):
+        # Named or replied to in moderação, not tagged. That path has its own
+        # limits (staff_allowed), so it must not use up the tags' cooldown.
+        untagged_staff = ctx.channel.id == Config.MOD_CHANNEL_ID and not directed
+        if not untagged_staff and not self.limiter.allow(ctx.guild.id, ctx.author.id):
             return True
         text = named_mentions(text, message)
         try:
             await scan_areas.ensure()
         except Exception:
             pass
-        dump = dump_request(text)
+        # The team's own talk asks nobody for a list; a tag, a reply or the
+        # name does.
+        asked = directed or replied is not None or says_the_name(message.content)
+        dump = dump_request(text) if asked else None
         if dump is not None:
             await self.send_dump(ctx, *dump)
             return True
@@ -186,9 +193,9 @@ class Mentions(commands.Cog):
             history.insert(0, {"author": "Poliswag", "text": replied.content[:300]})
         history = history or None
         other_channels = await self.referenced_channels(ctx)
-        if ctx.channel.id == Config.MOD_CHANNEL_ID and not directed:
-            # Named or replied to in moderação, not tagged: Poliswag answers
-            # only what it judges a question for it (owner, 2026-11-13).
+        if untagged_staff:
+            # Poliswag answers only what it judges a question for it (owner,
+            # 2026-11-13).
             await self.staff_unprompted(ctx, text, history)
             return True
         images = []

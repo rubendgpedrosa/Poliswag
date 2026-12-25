@@ -244,7 +244,8 @@ environment, credentials or implementation information enters public replies.
 Sensitive-topic requests get a fixed helpful deflection, not an explanation.
 
 Additional safeguards: real Discord member/owner identity checks, no webhooks
-or bots, 15-second member cooldown, five member requests per guild per 30 seconds,
+or bots, 15-second member cooldown, five member requests per guild per 30 seconds
+(for tags and replies; untagged moderation talk has its own limits, `staff_allowed`),
 bounded cooldown memory, five-second data timeout, 65-second total reply limit,
 validated calendar titles and numeric values, disabled mentions, and generic
 failure replies without exception text. Missing mention handling fails closed
@@ -350,7 +351,8 @@ member-given rules or anything internal. The reply and the words
 of an attached image go through the same `safe_reply` screening. Any failure, timeout or empty answer falls back to the
 agent worker path above; unset `HERMISWAG_API_URL` disables Hermiswag.
 
-**Dumps** (`modules/public_dumps.py`): a tag asking for a list ("lista de
+**Dumps** (`modules/public_dumps.py`): a tag (in the moderation channel also a reply
+to Poliswag or its name) asking for a list ("lista de
 Pokéstops de Leiria", "exporta as Quests", "lista de Max Battles") gets a CSV
 built by Poliswag itself, no model involved: Pokéstops (name, coordinates, area),
 Gyms (+ team), current Quests (reward, AR, expiry) or live Max Battles (boss,
