@@ -101,8 +101,8 @@ class Tracker(commands.Cog):
 
     @commands.command(
         name="tracked",
-        brief="Envia a lista de quests seguidas para o canal de convívio.",
-        help="Verifica as quests que estão a ser seguidas e envia uma lista das encontradas para o canal convívio.",
+        brief="Envia para este canal as quests seguidas que foram encontradas.",
+        help="Verifica as quests que estão a ser seguidas e envia uma lista das encontradas para o canal onde usas o comando.",
     )
     async def check_tracked_by_cmd(self, ctx):
         await self.poliswag.quest_search.check_tracked(ctx)

@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime
-from unittest.mock import ANY, DEFAULT, AsyncMock, MagicMock, call
+from unittest.mock import ANY, DEFAULT, AsyncMock, MagicMock, call, patch
 
 import discord
 import pytest
@@ -206,6 +206,17 @@ def test_old_delivery_does_not_acknowledge_a_new_settings_revision():
     row = player(hundo_settings_revision=3, hundo_confirmed_revision=2)
     assert confirmation_due(row)
     assert not is_active(row)
+
+
+def test_three_zones_read_as_one_list():
+    keys = ("leiria", "marinha", "batalha")
+    areas = [(key, key, key.title()) for key in keys]
+    with patch("modules.hundo_alerts._areas", return_value=areas):
+        assert (
+            hundo_alerts._zones_line(keys)
+            == "Zonas ativas: **Leiria**, **Marinha** e **Batalha**."
+        )
+        assert hundo_alerts._joined(keys) == "Leiria, Marinha e Batalha"
 
 
 def test_off_setting_can_need_confirmation_without_activating_alerts():

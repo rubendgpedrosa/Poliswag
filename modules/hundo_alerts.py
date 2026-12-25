@@ -17,6 +17,7 @@ import discord
 from modules import scan_areas
 from modules.config import Config
 from modules.hundo_confirmation import send_once
+from modules.locale_pt import join_pt
 
 TEMPLATE = "pokedex-100iv"
 
@@ -106,7 +107,7 @@ def _zones_line(keys):
     if not names:
         return "Sem zonas ativas."
     return (
-        f"Zonas ativas: {' e '.join(names)}."
+        f"Zonas ativas: {join_pt(names)}."
         if len(names) > 1
         else f"Zona ativa: {names[0]}."
     )
@@ -114,7 +115,7 @@ def _zones_line(keys):
 
 def _joined(keys):
     # Plain: it goes inside an already bold headline (nested ** breaks).
-    return " e ".join(label for key, _geofence, label in _areas() if key in keys)
+    return join_pt(label for key, _geofence, label in _areas() if key in keys)
 
 
 def confirmation_message(row, missing_count=None):

@@ -685,7 +685,7 @@ class Scheduled(commands.Cog):
                 await self.poliswag.QUEST_CHANNEL.send(
                     embed=build_embed(
                         "SCAN DE QUESTS INICIADO!",
-                        f"A recolher quests em {scan_areas.labels(' e ')}...",
+                        f"A recolher quests em {scan_areas.labels_text()}...",
                     )
                 )
             )
@@ -719,7 +719,7 @@ class Scheduled(commands.Cog):
                 "✅ SCAN DE QUESTS CONCLUÍDO!",
                 (
                     "**Concluída a verificação de todas as PokéStops nas áreas de "
-                    f"{scan_areas.labels(' e ')}. Lista de quests finalizada!**\n\n"
+                    f"{scan_areas.labels_text()}. Lista de quests finalizada!**\n\n"
                     f"{area_lines}\n\n"
                     "📋 **Como consultar:**\n" + "\n".join(commands) + "\n"
                 ),

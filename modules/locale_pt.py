@@ -1,4 +1,4 @@
-"""Portuguese locale tables shared across event formatting."""
+"""Portuguese locale tables and list wording shared across the bot's texts."""
 
 PT_MONTHS_SHORT: dict[int, str] = {
     1: "Jan",
@@ -53,3 +53,11 @@ MONTH_NAMES: frozenset[str] = frozenset(
         "december",
     }
 )
+
+
+def join_pt(names) -> str:
+    """'A', 'A e B', 'A, B e C'."""
+    names = list(names)
+    if len(names) < 2:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} e {names[-1]}"
