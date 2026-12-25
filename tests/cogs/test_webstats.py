@@ -211,12 +211,17 @@ class TestFailures:
         await WebStats.webstats.callback(cog, ctx, None)
         ctx.send.assert_awaited_once()
 
-    async def test_a_failed_token_issue_is_reported_without_running_a_query(self, cog):
+    async def test_a_dead_database_never_replaces_the_link(self, cog):
+        cog.poliswag.page_view_stats.collect.side_effect = RuntimeError("down")
+        await WebStats.webstats.callback(cog, make_ctx(MY_ID), "novocodigo")
+        cog.access.rotate.assert_not_awaited()
+
+    async def test_a_failed_token_issue_is_reported_and_sends_no_dm(self, cog):
         ctx = make_ctx()
         cog.access.current_or_issue.side_effect = RuntimeError("down")
         await WebStats.webstats.callback(cog, ctx, None)
         ctx.send.assert_awaited_once()
-        cog.poliswag.page_view_stats.collect.assert_not_awaited()
+        cog.poliswag.fetch_user.assert_not_awaited()
 
     async def test_closed_dms_are_reported_to_the_mods_without_the_statistics(
         self, cog

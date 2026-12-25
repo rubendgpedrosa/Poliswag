@@ -80,7 +80,7 @@ class Pokedex(commands.Cog):
                 pass
 
         try:
-            await author.send(
+            intro = await author.send(
                 embed=build_embed(
                     "POKÉDEX — O TEU CÓDIGO",
                     f"🔑 Toca para entrares: {link}\n\n"
@@ -94,7 +94,7 @@ class Pokedex(commands.Cog):
             # The code goes in a message of its own, plain and unformatted:
             # on a phone, long-press -> Copy Text copies a whole message, so
             # anything else in here comes along with it. Backticks would too.
-            await author.send(code)
+            sent = [intro, await author.send(code)]
         except discord.Forbidden:
             await ctx.send(
                 embed=build_embed(
@@ -108,13 +108,19 @@ class Pokedex(commands.Cog):
             )
             return
 
-        await self.store.upsert(
-            discord_id=author.id,
-            username=author.name,
-            display_name=author.display_name,
-            avatar_url=str(author.display_avatar.url),
-            code_hash=hash_code(code),
-        )
+        try:
+            await self.store.upsert(
+                discord_id=author.id,
+                username=author.name,
+                display_name=author.display_name,
+                avatar_url=str(author.display_avatar.url),
+                code_hash=hash_code(code),
+            )
+        except Exception:
+            # The code does not work: take it back. The earlier one still does.
+            for message in sent:
+                await message.delete()
+            raise
         # In a DM the code has already arrived in this same conversation, so a
         # second "check your DMs" message would just be noise.
         if ctx.guild is None:

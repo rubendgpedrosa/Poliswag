@@ -10,7 +10,7 @@ Source: `modules/trade_digest.py`, `modules/trade_dm.py`, `modules/trade_announc
 
 ## `!pokedex` login codes
 - `cogs/pokedex.py` generates a code with `modules/trade_codes.py`: Crockford base32 (no I/L/O/U), 16 chars, 80 bits; only the SHA-256 is stored (`code_hash`). `apps/landing/lib/pokedex/code.ts` mirrors it, pinned to the same test vector.
-- The DM carries a tappable link (`POKEDEX_URL/entrar/<code>?o=pokedex-login`) and then the bare code in a second message (long-press → Copy Text). Every `!pokedex` replaces the hash, ending older sessions.
+- The DM carries a tappable link (`POKEDEX_URL/entrar/<code>?o=pokedex-login`) and then the bare code in a second message (long-press → Copy Text). Every `!pokedex` replaces the hash, ending older sessions. With closed DMs nothing is stored. If the hash cannot be stored, the bot deletes the two messages, and the earlier code still works.
 - Command aliases `!trades` / `!trocas` still answer (kept out of `!help pokedex`). In a channel the invocation is deleted and a 15 s confirmation is posted; in a DM the code is the reply.
 - `modules/membership.py` blocks non-members in DMs only (guild channels are proof; fails open when no guild cache exists). `on_member_remove` / `on_member_join` set/clear `left_at`; `reconcile()` on startup catches changes missed while the bot was down. It does nothing while the member list of a server is incomplete (`guild.chunked`).
 
