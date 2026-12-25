@@ -4,10 +4,10 @@ from discord.ext import commands
 from modules.config import Config
 from modules.embeds import status_embed
 
-# Edited per event -- name, dates and place all live here, so re-read
-# the whole thing before re-running !eventpanel rather than just swapping
-# the title. A plain line rather than an embed, and it does its own
-# @everyone: the panel IS the announcement.
+# Edited per event -- name, dates and place all live here. Put the
+# placeholder back after the event: !eventpanel refuses to post while it is
+# there, so an old event is never announced again. A plain line rather than
+# an embed, and it does its own @everyone: the panel IS the announcement.
 #
 # It names no Discord channel on purpose: the audience is precisely the
 # people who cannot see it yet, and Discord renders a hidden channel's
@@ -18,11 +18,7 @@ from modules.embeds import status_embed
 # suppressed, so a rehearsal can never fire it.
 _PANEL_TEXT = (
     "@everyone\n"
-    "Olá, treinadores! 🎉 Criámos um canal dedicado ao **Pokémon GO City "
-    "Safari**, que decorre no próximo fim de semana — dias **26 e 27 de "
-    "setembro**, em **Lisboa**.\n"
-    "Mais info: https://pokemongo.com/featured-in-person-events/citysafari/lisbon"
-    "\n"
+    "Olá, treinadores! 🎉 Já temos canal para o evento **<NOME DO EVENTO>**.\n"
     "Caso queiram ter acesso ao canal, carreguem no botão aqui em baixo."
 )
 _PLACEHOLDER = "<NOME DO EVENTO>"
@@ -165,7 +161,7 @@ class EventPanel(commands.Cog):
                 None,
                 (
                     f"Não existe nenhum cargo com o id `{Config.EVENTS_ROLE_ID}`. "
-                    "Recria o cargo **Eventos** e actualiza `EVENTS_ROLE_ID` no `.env`."
+                    "Recria o cargo **Eventos** e atualiza `EVENTS_ROLE_ID` no `.env`."
                 ),
             )
         if role.position >= channel.guild.me.top_role.position:
@@ -187,7 +183,7 @@ class EventPanel(commands.Cog):
         help=(
             "Publica no canal de anúncios uma mensagem com um botão que dá "
             "(ou tira) o cargo **Eventos**, o cargo que abre o canal do "
-            "evento actual. Cada vez que corres o comando é publicada uma "
+            "evento atual. Cada vez que corres o comando é publicada uma "
             "mensagem nova; o texto está em `cogs/event_panel.py`.\n\n"
             "`!eventpanel test` — envia-te o painel por DM para experimentares\n"
             "`!eventpanel clear` — tira o cargo a toda a gente"
@@ -298,7 +294,7 @@ class EventPanel(commands.Cog):
         help=(
             "Remove o cargo **Eventos** a todos os membros que o têm, para "
             "limpar a lista no fim de um evento. Sem argumento só conta "
-            "quantas pessoas seriam afectadas; `!eventpanel clear confirm` "
+            "quantas pessoas seriam afetadas; `!eventpanel clear confirm` "
             "é que remove mesmo."
         ),
     )
