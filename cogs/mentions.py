@@ -478,13 +478,16 @@ class Mentions(commands.Cog):
                     if text:
                         own = item.author.id == self.poliswag.user.id
                         author = "Poliswag" if own else speaker_name(item.author)
-                        lines.append((author, text))
-                for prompt in batches(channel.name, lines):
+                        lines.append((author, text, item.id))
+                for prompt, last_id in batches(channel.name, lines):
                     answer = await self.hermiswag.ask(
                         "hermiswag:learning", LEARN_INSTRUCTIONS, prompt, timeout=180
                     )
                     if answer is None:
                         raise RuntimeError("learning run failed")
+                    # After each batch: a failure must not send these again.
+                    state[str(channel_id)] = last_id
+                    self.learning.save(state)
                 if items:
                     state[str(channel_id)] = items[-1].id
                     self.learning.save(state)

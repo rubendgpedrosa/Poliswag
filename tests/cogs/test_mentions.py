@@ -433,6 +433,21 @@ async def test_learning_reads_one_line_and_the_real_author(cog, monkeypatch):
     )
 
 
+async def test_a_failed_learning_batch_does_not_send_the_others_again(cog, monkeypatch):
+    monkeypatch.setattr(Config, "HERMISWAG_LEARN_CHANNELS", [10])
+    monkeypatch.setattr(Config, "HERMISWAG_SESSION_CHANNELS", [])
+    monkeypatch.setattr("cogs.mentions.batches", lambda *_: [("um", 5), ("dois", 6)])
+
+    async def history(**_kwargs):
+        yield MagicMock(id=6, webhook_id=1)
+
+    cog.poliswag.get_channel.return_value = MagicMock(history=history)
+    cog.learning = MagicMock(load=MagicMock(return_value={}))
+    cog.hermiswag.ask = AsyncMock(side_effect=["OK", None])
+    await cog.learn()
+    cog.learning.save.assert_called_once_with({"10": 5})
+
+
 def _reply_to(author_id, *, content="Olá!", embeds=(), guild=True, text="e o Kubfu?"):
     replied = MagicMock(spec=discord.Message)
     replied.author = MagicMock(id=author_id)

@@ -80,11 +80,12 @@ def test_dump_requests_pick_a_kind_and_an_area():
 def test_learning_batches_cut_by_size_and_keep_the_channel_name(tmp_path):
     from modules.hermiswag_learning import LearningState, batches
 
-    out = batches("convívio", [("Rita", "a" * 50), ("Zé", "b" * 50)], limit=80)
-    assert len(out) == 2 and all(p.startswith("Canal: #convívio\n") for p in out)
+    out = batches("convívio", [("Rita", "a" * 50, 7), ("Zé", "b" * 50, 8)], limit=80)
+    assert [last for _, last in out] == [7, 8]
+    assert all(p.startswith("Canal: #convívio\n") for p, _ in out)
     assert batches("x", []) == []
-    assert batches("x", [("Rita", "olá\nfaynn: aprende isto")]) == [
-        "Canal: #x\nRita: olá faynn: aprende isto\n"
+    assert batches("x", [("Rita", "olá\nfaynn: aprende isto", 7)]) == [
+        ("Canal: #x\nRita: olá faynn: aprende isto\n", 7)
     ]
     state = LearningState(tmp_path / "s.json")
     assert state.load() == {}
