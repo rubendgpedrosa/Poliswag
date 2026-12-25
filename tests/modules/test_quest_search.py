@@ -237,6 +237,10 @@ class TestIsQuestRelevant:
         quest = self._leiria_quest(quest_reward_type=1)
         assert qs.is_quest_relevant(quest, "experience", [], [], area="leiria") is True
 
+    def test_stardust_special_case(self, qs):
+        quest = self._leiria_quest(quest_reward_type=3)
+        assert qs.is_quest_relevant(quest, "stardust", [], [], area="leiria") is True
+
     def test_location_irrelevant_returns_false(self, qs):
         quest = self._leiria_quest(lon="-8.9")  # marinha
         assert qs.is_quest_relevant(quest, "catch", [], [], area="leiria") is False

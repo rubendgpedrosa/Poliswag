@@ -333,6 +333,7 @@ class QuestSearch:
                 or quest_item_id in mapped_item_ids
                 or (search in "mega energy" and quest_reward_type == 12)
                 or (search in "experience" and quest_reward_type == 1)
+                or (search in "stardust" and quest_reward_type == 3)
             )
         return False
 
