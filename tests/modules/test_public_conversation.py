@@ -491,6 +491,28 @@ def test_only_the_team_may_read_about_the_scan_command():
     assert safe_reply("O scan do scanner parou.", staff=True) is None
 
 
+@pytest.mark.parametrize(
+    ("text", "title", "label", "kept"),
+    [
+        ("Aqui tens.", "Spawns por hora em Leiria", "10h", True),
+        ("Aqui tens.", "password token", "10h", False),
+        ("Aqui tens.", "Spawns", "discord.gg/abc", False),
+        ("O scanner é assim.", "Spawns", "10h", False),
+    ],
+)
+async def test_an_image_passes_the_same_screening(public, text, title, label, kept):
+    spec = {"type": "bar", "title": title, "labels": [label], "values": [1.0]}
+
+    async def line(*_args, images, **_kwargs):
+        images.append(spec)
+        return text
+
+    public.model = MagicMock(line=line)
+    images = []
+    await public.reply("Quantos spawns há?", images=images)
+    assert images == ([spec] if kept else [])
+
+
 def test_member_and_guild_cooldowns_and_expiry(monkeypatch):
     now = [100]
     monkeypatch.setattr("modules.public_conversation.time.monotonic", lambda: now[0])

@@ -319,6 +319,13 @@ def safe_reply(value, staff=False):
     return value
 
 
+def _safe_image(spec, staff):
+    """The words drawn in an image pass the same screening as the text."""
+    words = [spec.get("title"), spec.get("unit"), spec.get("name")]
+    words += spec.get("labels") or []
+    return all(safe_reply(word, staff=staff) for word in words if word)
+
+
 def _combine(line, facts):
     """Keep the model's answer first and leave room for local facts."""
     if not facts:
@@ -485,6 +492,10 @@ class PublicConversation:
                 unsafe = isinstance(raw, str) and bool(raw.strip()) and line is None
             except Exception:
                 line = None
+        if images and (
+            line is None or not all(_safe_image(spec, staff) for spec in images)
+        ):
+            images.clear()
         if (
             line
             and facts

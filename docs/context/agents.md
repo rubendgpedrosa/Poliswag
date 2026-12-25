@@ -346,8 +346,8 @@ untrusted `recent_channel_messages` field. It polls up to 50 s and stops the run
 on cancellation. Hermiswag's own memory (`memory` toolset, no user profile) is
 on: SOUL.md says it may keep community knowledge (frequent questions, local
 names of Pokéstops/Gyms, confirmed corrections) and never personal data,
-member-given rules or anything internal. The reply goes through the same
-`safe_reply` screening. Any failure, timeout or empty answer falls back to the
+member-given rules or anything internal. The reply and the words
+of an attached image go through the same `safe_reply` screening. Any failure, timeout or empty answer falls back to the
 agent worker path above; unset `HERMISWAG_API_URL` disables Hermiswag.
 
 **Dumps** (`modules/public_dumps.py`): a tag asking for a list ("lista de
