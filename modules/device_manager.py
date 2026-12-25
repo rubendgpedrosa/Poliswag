@@ -23,7 +23,16 @@ class DeviceManager(LoggingMixin):
     # heal is a radio toggle -- supplicant then re-associates to the best BSSID
     # -- never a reboot.
     WIFI_DEAD_AFTER = 3  # consecutive dead checks (~3 min at the 60 s tick)
+    WIFI_OFF_SECONDS = 3  # radio off time inside the toggle
     WIFI_HEAL_SETTLE = 20  # seconds to wait after the toggle before re-checking
+    # One command for the whole toggle, detached on the phone: adb comes in
+    # over this same Wi-Fi, so nothing sent after "disable" can arrive. The
+    # first second lets adb answer before the radio goes off.
+    WIFI_TOGGLE = (
+        "su -c 'setsid sh -c "
+        f'"sleep 1; svc wifi disable; sleep {WIFI_OFF_SECONDS}; svc wifi enable" '
+        "</dev/null >/dev/null 2>&1 &'"
+    )
 
     POGO_PACKAGE = "com.nianticlabs.pokemongo"
 
@@ -343,10 +352,8 @@ class DeviceManager(LoggingMixin):
         """
         self._log("Wi-Fi link dead — toggling the radio (svc wifi)", "WARNING")
         try:
-            await self.run("shell", "su -c 'svc wifi disable'", timeout=10)
-            await asyncio.sleep(3)
-            await self.run("shell", "su -c 'svc wifi enable'", timeout=10)
-            await asyncio.sleep(self.WIFI_HEAL_SETTLE)
+            await self.run("shell", self.WIFI_TOGGLE, timeout=10)
+            await asyncio.sleep(self.WIFI_OFF_SECONDS + self.WIFI_HEAL_SETTLE)
         except RuntimeError as e:
             self._log(f"Wi-Fi heal failed: {e}", "ERROR")
             return False

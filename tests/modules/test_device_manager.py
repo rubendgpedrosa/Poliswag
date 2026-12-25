@@ -1,4 +1,6 @@
 import asyncio
+import subprocess
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -493,10 +495,46 @@ class TestHealWifi:
         device_manager.run = AsyncMock(return_value=("", "", 0))
         device_manager.wifi_link_ok = AsyncMock(return_value=True)
         assert await device_manager._heal_wifi() is True
-        commands = [call.args[1] for call in device_manager.run.await_args_list]
-        assert any("svc wifi disable" in c for c in commands)
-        assert any("svc wifi enable" in c for c in commands)
-        assert all("su -c" in c for c in commands)
+        command = device_manager.run.await_args.args[1]
+        assert command.startswith("su -c")
+        assert command.index("svc wifi disable") < command.index("svc wifi enable")
+
+    async def test_the_radio_comes_back_without_a_second_adb_call(
+        self, device_manager, mocker, tmp_path
+    ):
+        """adb runs over the Wi-Fi it switches off: a phone whose radio is off
+        gets no more commands, so the one command must do the whole toggle,
+        and return before the radio goes off."""
+        self._prime(device_manager, mocker)
+        calls = tmp_path / "calls"
+        for name, body in {
+            "su": 'exec sh "$@"',
+            "svc": f'echo "$*" >> {calls}',
+            "sleep": f'echo "sleep $1" >> {calls}; exec /bin/sleep 0.5',
+        }.items():
+            (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tmp_path / name).chmod(0o755)
+
+        async def phone(_shell, command, timeout):
+            assert not calls.exists(), "the radio is off: adb cannot arrive"
+            subprocess.run(
+                ["sh", "-c", command],
+                env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+                check=True,
+                timeout=5,
+            )
+            assert "disable" not in (calls.read_text() if calls.exists() else "")
+            return "", "", 0
+
+        device_manager.run = phone
+        device_manager.wifi_link_ok = AsyncMock(return_value=True)
+        assert await device_manager._heal_wifi() is True
+        expected = ["sleep 1", "wifi disable", "sleep 3", "wifi enable"]
+        for _ in range(100):
+            if calls.exists() and calls.read_text().splitlines() == expected:
+                break
+            time.sleep(0.05)
+        assert calls.read_text().splitlines() == expected
 
     async def test_reports_failure_when_link_stays_down(self, device_manager, mocker):
         self._prime(device_manager, mocker)
