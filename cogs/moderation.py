@@ -2,6 +2,7 @@ import io
 
 import discord
 from discord.ext import commands
+from discord.utils import escape_markdown
 
 from modules import scan_areas
 from modules.config import Config
@@ -11,6 +12,7 @@ from modules.role_manager import _MENTION_ROLES, _TEAM_ROLES
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 # What a bot may upload per file without a server boost.
 _MAX_REUPLOAD_BYTES = 10 * 1024 * 1024
+_MAX_DESCRIPTION = 4096
 
 # Bots that hit the trap channel almost always blasted the same spam into
 # every other channel too. A ban (unlike a kick) can purge a member's recent
@@ -164,11 +166,13 @@ class Moderation(commands.Cog):
         ).valid or self.poliswag._is_bare_mention(message):
             return
 
-        embed = status_embed(f"[{message.channel}] Mensagem removida", color=0x7B83B4)
-        embed.add_field(
-            name=str(message.author),
-            value=message.content or "*(sem texto)*",
-            inline=False,
+        # The description, not a field: a field holds only 1024 characters, and
+        # Discord refuses the whole report when a text is longer.
+        embed = status_embed(
+            f"[{message.channel}] Mensagem removida",
+            f"**{escape_markdown(str(message.author))}**\n"
+            f"{message.content or '*(sem texto)*'}"[:_MAX_DESCRIPTION],
+            color=0x7B83B4,
         )
 
         # A deleted message's attachment URLs stop serving almost at once, so
@@ -299,9 +303,9 @@ class Moderation(commands.Cog):
                 )
             )
             embed.add_field(
-                name=str(message.author),
+                name=escape_markdown(str(message.author)),
                 value=(
-                    f"**Ban:** {'✅ efectuado (mensagens dos últimos 24h purgadas)' if banned else '❌ falhou (ver logs)'}\n"
+                    f"**Ban:** {'✅ efetuado (mensagens das últimas 24h purgadas)' if banned else '❌ falhou (ver logs)'}\n"
                     f"**Desban:** {unban_status}\n"
                     f"**Convite por DM:** {'✅ enviado' if invite_sent else '❌ não enviado (DMs fechadas ou erro)'}\n"
                     f"{message.content or '*(sem texto)*'}"
