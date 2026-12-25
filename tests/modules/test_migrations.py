@@ -64,21 +64,6 @@ def is_guarded_set_update(statement):
     return match is not None
 
 
-def is_area_backfill(statement):
-    """The alert_areas backfill only rewrites rows still on the column's
-    default, so once a row has an explicit selection a replay leaves it
-    alone."""
-    return bool(
-        re.fullmatch(
-            r"UPDATE shiny_link\s+SET alert_areas = CONCAT_WS\(.*\)\s+"
-            r"WHERE alert_areas = 'leiria'\s+"
-            r"AND NOT \(alert_leiria = 1 AND alert_marinha = 0\)",
-            statement,
-            re.I | re.S,
-        )
-    )
-
-
 def is_known_modify(clause, known_columns):
     """MODIFY COLUMN is re-runnable only when an earlier migration already
     created that column; modifying an unknown column errors on replay."""
@@ -102,7 +87,7 @@ def is_rerunnable(statement, known_columns=frozenset(), added_columns=frozenset(
         # A seed: the primary key makes a replay a no-op, and it must not
         # overwrite a row the owner has since activated or edited.
         return True
-    if is_guarded_set_update(statement) or is_area_backfill(statement):
+    if is_guarded_set_update(statement):
         return True
     match = re.fullmatch(r"ALTER TABLE \S+\s+(.+)", statement, re.I | re.S)
     if not match:
@@ -170,6 +155,24 @@ def test_every_migration_is_rerunnable(path):
             f"{path.name} has a statement that is not safe to replay on every "
             f"start:\n{statement}"
         )
+
+
+def test_one_migration_alone_sets_the_type_of_a_column():
+    """Every file runs again on each start: two MODIFYs of one column with
+    different types would change it back and forth, and drop the values that
+    only the later type has."""
+    types = {}
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        for statement in split_statements(path.read_text()):
+            table = re.match(r"ALTER TABLE (?:\w+\.)?(\w+)", statement, re.I)
+            for column, definition in re.findall(
+                r"MODIFY COLUMN\s+(\w+)\s+([^;]+?)(?=,\s*\n|$)", statement, re.I
+            ):
+                types.setdefault((table.group(1), column), set()).add(
+                    " ".join(definition.split())
+                )
+    assert types
+    assert {key: found for key, found in types.items() if len(found) > 1} == {}
 
 
 @pytest.mark.parametrize(

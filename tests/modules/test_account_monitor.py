@@ -129,9 +129,11 @@ class TestGetAccountStats:
 class TestIsDeviceConnected:
     """AccountMonitor.is_device_connected reports scanner device availability."""
 
-    async def test_none_payload_returns_false(self, account_monitor, mocker):
+    async def test_no_answer_from_rotom_is_unknown_not_off(
+        self, account_monitor, mocker
+    ):
         _mock_fetch(mocker, None)
-        assert await account_monitor.is_device_connected() is False
+        assert await account_monitor.is_device_connected() is None
 
     async def test_payload_without_devices_key_returns_false(
         self, account_monitor, mocker
@@ -741,10 +743,26 @@ class TestGetDeviceSnapshot:
         # One Rotom call per tick, not one per field.
         fetch.assert_awaited_once()
 
+    async def test_a_pass_asks_rotom_once_even_without_an_answer(
+        self, account_monitor, mocker
+    ):
+        fetch = _mock_fetch(mocker, None)
+        account_monitor.start_pass()
+        assert await account_monitor.is_device_connected() is None
+        assert await account_monitor.connected_worker_count() is None
+        assert await account_monitor.is_device_connected() is None
+        fetch.assert_awaited_once()
+
+        fetch.return_value = {"devices": [{"is_connected": True, "worker_count": 16}]}
+        account_monitor.start_pass()
+        assert await account_monitor.is_device_connected() is True
+        assert await account_monitor.connected_worker_count() == 16
+        assert fetch.await_count == 2
+
     async def test_none_payload_is_safe(self, account_monitor, mocker):
         _mock_fetch(mocker, None)
         snapshot = await account_monitor.get_device_snapshot()
-        assert snapshot == {"connected": False, "workers": {"total": 0, "in_use": 0}}
+        assert snapshot == {"connected": None, "workers": {"total": 0, "in_use": 0}}
 
 
 class TestStatusBody:

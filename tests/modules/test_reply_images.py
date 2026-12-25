@@ -21,6 +21,8 @@ def test_bar_spec_is_validated_and_drawn():
             }
         )
     )
+    pokemon = {"type": "pokemon", "name": "Dragonite", "shiny": False}
+    assert reply_images.parse_image("Aqui vai: " + raw(pokemon)) == pokemon
     assert spec["labels"] == ["10h", "11h"] and spec["values"] == [812.0, 905.5]
     png = reply_images.render_bar(spec)
     assert png.startswith(b"\x89PNG")

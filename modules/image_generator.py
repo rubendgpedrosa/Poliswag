@@ -5,6 +5,7 @@ import dataclasses
 import io
 import os
 import pathlib
+import subprocess
 import tempfile
 
 import aiohttp
@@ -47,6 +48,24 @@ _FONT_FILES = (
 # What imgkit.from_string prepends to every source it pipes; kept so rendering
 # from a file cannot change how a template without its own charset tag renders.
 _CHARSET_META = '<meta charset="UTF-8">'
+
+# A render takes about a second. One that hangs would keep its scheduler step
+# open until the watchdog restarts the whole bot.
+RENDER_TIMEOUT = 30
+
+
+def _wkhtmltoimage(path, options):
+    """imgkit.from_file to PNG bytes, with a time limit: imgkit has none."""
+    result = subprocess.run(
+        imgkit.IMGKit(path, "file", options=options).command(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=RENDER_TIMEOUT,  # kills the process
+    )
+    stderr = result.stderr.decode("utf-8", "replace")
+    if result.returncode != 0 or "Error" in stderr:
+        raise OSError(f"wkhtmltoimage failed ({result.returncode}): {stderr}")
+    return result.stdout
 
 
 def _recompress_png(data):
@@ -186,7 +205,7 @@ class ImageGenerator:
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as page:
                 page.write(_CHARSET_META + html_content)
-            return await asyncio.to_thread(imgkit.from_file, path, False, options)
+            return await asyncio.to_thread(_wkhtmltoimage, path, options)
         except Exception as e:
             self.poliswag.utility.log_to_file(
                 f"Error generating {error_label}: {e}", "ERROR"

@@ -50,21 +50,37 @@ from modules.mention_rules import (
     directed_mention,
     named_in_staff_channel,
     replied_bot_message,
+    says_the_name,
 )
 from modules.permissions import is_owner
 from modules.pokemon_sprites import LARGE_SPRITE_BASE, pokemon_sprite_url
-from modules.public_conversation import MentionLimiter, PublicConversation, safe_reply
+from modules.public_conversation import (
+    MentionLimiter,
+    PublicConversation,
+    normalized,
+    safe_reply,
+)
 from modules.public_dumps import PublicDumps, dump_request
 from modules.public_map_context import PublicMapContext
 
 _GREETING = "Olá! Estou aqui — diz-me o que precisas. 🐸"
 
 
+def _reserved(name):
+    """The owner's name and Poliswag's own: only their Discord IDs carry them."""
+    letters = re.sub(r"[\W_]", "", normalized(name))
+    return "faynn" in letters or "poliswag" in letters
+
+
 def speaker_name(user):
-    """Who said it, as the model should read it: the owner is always faynn."""
+    """Who said it, as the model should read it: the owner is always faynn,
+    and nobody else is, whatever their nickname says."""
     if Config.MY_ID and getattr(user, "id", None) == Config.MY_ID:
         return "faynn"
-    return getattr(user, "display_name", None) or getattr(user, "name", "") or "alguém"
+    for name in (getattr(user, "display_name", None), getattr(user, "name", None)):
+        if isinstance(name, str) and name and not _reserved(name):
+            return name
+    return "alguém"
 
 
 def named_mentions(text, message):
@@ -76,7 +92,7 @@ def named_mentions(text, message):
     names = {Config.MY_ID: "faynn"} if Config.MY_ID > 0 else {}
     for member in getattr(message, "mentions", None) or ():
         if member.id not in names and not member.bot:
-            name = getattr(member, "display_name", "") or ""
+            name = speaker_name(member)
             name = re.sub(r"[<>@`*_~|]", "", name).strip()[:32]
             if name:
                 names[member.id] = name
@@ -148,14 +164,20 @@ class Mentions(commands.Cog):
             or ctx.author.guild.id != ctx.guild.id
         ):
             return True
-        if not self.limiter.allow(ctx.guild.id, ctx.author.id):
+        # Named or replied to in moderação, not tagged. That path has its own
+        # limits (staff_allowed), so it must not use up the tags' cooldown.
+        untagged_staff = ctx.channel.id == Config.MOD_CHANNEL_ID and not directed
+        if not untagged_staff and not self.limiter.allow(ctx.guild.id, ctx.author.id):
             return True
         text = named_mentions(text, message)
         try:
             await scan_areas.ensure()
         except Exception:
             pass
-        dump = dump_request(text)
+        # The team's own talk asks nobody for a list; a tag, a reply or the
+        # name does.
+        asked = directed or replied is not None or says_the_name(message.content)
+        dump = dump_request(text) if asked else None
         if dump is not None:
             await self.send_dump(ctx, *dump)
             return True
@@ -171,9 +193,9 @@ class Mentions(commands.Cog):
             history.insert(0, {"author": "Poliswag", "text": replied.content[:300]})
         history = history or None
         other_channels = await self.referenced_channels(ctx)
-        if ctx.channel.id == Config.MOD_CHANNEL_ID and not directed:
-            # Named or replied to in moderação, not tagged: Poliswag answers
-            # only what it judges a question for it (owner, 2026-11-13).
+        if untagged_staff:
+            # Poliswag answers only what it judges a question for it (owner,
+            # 2026-11-13).
             await self.staff_unprompted(ctx, text, history)
             return True
         images = []
@@ -238,7 +260,7 @@ class Mentions(commands.Cog):
             return
         # Same @everyone neutralising as the tagged staff path.
         reply = re.sub(r"@(everyone|here)\b", r"@ \1", followup_reply(raw) or "")
-        reply = safe_reply(reply)
+        reply = safe_reply(reply, staff=True)
         if reply:
             await self.respond(ctx, reply)
             self.active.staff_replied(ctx.channel.id, partner=ctx.author.id)
@@ -350,7 +372,9 @@ class Mentions(commands.Cog):
                     }
                 )
         lines = [
-            f"{speaker_name(m.author)}: {named_mentions(m.content or '', m).strip()}"
+            # One line for each message: a line break must not start another.
+            f"{speaker_name(m.author)}: "
+            + " ".join(named_mentions(m.content or "", m).split())
             for m in new
             if (m.content or "").strip()
         ]
@@ -372,7 +396,9 @@ class Mentions(commands.Cog):
             + FOLLOWUP_RULES,
             public_prompt("greeting", payload) + "\n\n" + FOLLOWUP_FORMAT,
         )
-        reply = safe_reply(followup_reply(raw) or "")
+        reply = safe_reply(
+            followup_reply(raw) or "", staff=channel.id == Config.MOD_CHANNEL_ID
+        )
         if not reply:
             return
         try:
@@ -457,13 +483,18 @@ class Mentions(commands.Cog):
                         continue
                     text = named_mentions(item.content or "", item).strip()
                     if text:
-                        lines.append((item.author.display_name, text))
-                for prompt in batches(channel.name, lines):
+                        own = item.author.id == self.poliswag.user.id
+                        author = "Poliswag" if own else speaker_name(item.author)
+                        lines.append((author, text, item.id))
+                for prompt, last_id in batches(channel.name, lines):
                     answer = await self.hermiswag.ask(
                         "hermiswag:learning", LEARN_INSTRUCTIONS, prompt, timeout=180
                     )
                     if answer is None:
                         raise RuntimeError("learning run failed")
+                    # After each batch: a failure must not send these again.
+                    state[str(channel_id)] = last_id
+                    self.learning.save(state)
                 if items:
                     state[str(channel_id)] = items[-1].id
                     self.learning.save(state)
@@ -542,6 +573,9 @@ class Mentions(commands.Cog):
                 or channel.id in (ctx.channel.id, Config.MOD_CHANNEL_ID)
                 or not hasattr(channel, "history")
             ):
+                continue
+            # A private thread shows its parent's permissions, not its own.
+            if isinstance(channel, discord.Thread) and channel.is_private():
                 continue
             try:
                 everyone = channel.permissions_for(guild.default_role)

@@ -37,6 +37,10 @@ def directed_mention(content, bot_id):
 _NAMED = re.compile(r"(?<!\w)poli(?:swag|wag)?(?!\w)", re.I)
 
 
+def says_the_name(content):
+    return bool(_NAMED.search(content or ""))
+
+
 def named_in_staff_channel(message):
     """In the moderation channel, saying Poliswag's name, or asking a
     question, is enough: the team talks with it more directly there (owner,
@@ -50,7 +54,7 @@ def named_in_staff_channel(message):
         return False
     # A team question goes straight to the gate too, no wait (owner,
     # 2026-11-13); Hermiswag decides whether it is one for it.
-    return bool(_NAMED.search(content)) or looks_like_question(content)
+    return says_the_name(content) or looks_like_question(content)
 
 
 def replied_bot_message(message, bot_id):

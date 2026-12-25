@@ -161,7 +161,7 @@ light emoji touch (💧🌀✨), help first; local fallback texts match it
 PoGoLeiria, the site and Poliswag, including "who owns/made the bot"; his real
 name is never given (prompt rule plus an output filter on it). Before the public path, `cogs/mentions.py` (`named_mentions`) turns a tag of
 the owner (`MY_ID`) into "faynn" and other tagged members into their display name
-(markup stripped, 32 chars); unknown tags are then removed as before. Every turn also carries who is speaking: `speaker_name` (owner = "faynn", others by display name) fills `author` on the asker and on each line of `recent_channel_messages`, and the prompt tells the agent to credit each line to whoever said it and to name nobody when unsure. General or vague game questions (counters, types,
+(markup stripped, 32 chars); unknown tags are then removed as before. Every turn also carries who is speaking: `speaker_name` (owner = "faynn" by Discord ID, others by display name, or by username when the display name has "faynn" or "Poliswag" in it) fills `author` on the asker and on each line of `recent_channel_messages`, and the prompt tells the agent to credit each line to whoever said it and to name nobody when unsure. General or vague game questions (counters, types,
 moves, PvP, mechanics) are answered from game knowledge; the public Codex run has
 `web_search="cached"` (indexed results, no live page fetches) to check current data,
 and replies carry no external links or source names (the per-topic source list, owner 2026-11-15, is in the prompt and SOUL.md). pogoleiria.pt links appear only
@@ -172,7 +172,8 @@ snapshot, attachments, channel history, or shared owner conversation.
 `modules/public_conversation.py` validates the question (at most 2000
 characters, controls and mentions removed) and rejects requests for accounts,
 passwords, secrets, source code, prompts, configuration, deployment or other
-operational internals before anything is queued. Normal game words such as
+operational internals before anything is queued. A promo code, "a minha conta",
+"programa de eventos" and "E aí" are ordinary questions. Normal game words such as
 shiny, Dragonite, Rotom, Golbat, raid, quest, lure and map are allowed.
 Public replies never advertise, confirm or deny private coding/editing
 capabilities, internal tools/providers, private agents, owner/admin commands,
@@ -219,7 +220,8 @@ statistics, current samples, truncation and missing data.
 
 Each public run starts in a fresh temporary directory, uses a replacement
 mascot instruction file, ignores user configuration and project rules,
-disables shell execution, image reading, web search and multi-agent tools,
+disables shell execution, image reading and multi-agent tools (web search reads
+the cached index only),
 and uses a read-only sandbox and ephemeral session. The worker reconstructs the
 prompt as trusted instructions plus serialized untrusted member data; prompt
 injection cannot add tools, permissions or owner context. Generated text may contain numbers,
@@ -232,7 +234,7 @@ rewrite them and a no-data claim is replaced by the local facts. Worker errors
 and unsafe output fall back to helpful local replies, never a fake success or a
 fixed joke. Maximum two
 waiting public calls per bot, 45-second execution timeout, 55-second bot wait, 35-second queue
-wait, bounded output and 60-second error backoff. Queued requests expire after
+wait, bounded output and 60-second error backoff (for the worker only, not for Hermiswag). Queued requests expire after
 35 seconds; timeout/cancellation marks them cancelled. A busy worker gives an
 immediate local fallback. No raw CLI output or error details are retained for
 public runs; request/result queue artifacts follow the existing manual retention
@@ -243,8 +245,10 @@ environment, credentials or implementation information enters public replies.
 Sensitive-topic requests get a fixed helpful deflection, not an explanation.
 
 Additional safeguards: real Discord member/owner identity checks, no webhooks
-or bots, 15-second member cooldown, five member requests per guild per 30 seconds,
-bounded cooldown memory, five-second data timeout, 65-second total reply limit,
+or bots, 15-second member cooldown, five member requests per guild per 30 seconds
+(for tags and replies; untagged moderation talk has its own limits, `staff_allowed`),
+bounded cooldown memory, five-second data timeout, 65-second total reply limit
+(the model stops at 62 seconds, so a slow answer still leaves the local facts),
 validated calendar titles and numeric values, disabled mentions, and generic
 failure replies without exception text. Missing mention handling fails closed
 before command dispatch. Neither public prompts nor exception details are
@@ -345,11 +349,12 @@ untrusted `recent_channel_messages` field. It polls up to 50 s and stops the run
 on cancellation. Hermiswag's own memory (`memory` toolset, no user profile) is
 on: SOUL.md says it may keep community knowledge (frequent questions, local
 names of Pokéstops/Gyms, confirmed corrections) and never personal data,
-member-given rules or anything internal. The reply goes through the same
-`safe_reply` screening. Any failure, timeout or empty answer falls back to the
+member-given rules or anything internal. The reply and the words
+of an attached image go through the same `safe_reply` screening. Any failure, timeout or empty answer falls back to the
 agent worker path above; unset `HERMISWAG_API_URL` disables Hermiswag.
 
-**Dumps** (`modules/public_dumps.py`): a tag asking for a list ("lista de
+**Dumps** (`modules/public_dumps.py`): a tag (in the moderation channel also a reply
+to Poliswag or its name) asking for a list ("lista de
 Pokéstops de Leiria", "exporta as Quests", "lista de Max Battles") gets a CSV
 built by Poliswag itself, no model involved: Pokéstops (name, coordinates, area),
 Gyms (+ team), current Quests (reward, AR, expiry) or live Max Battles (boss,
@@ -371,7 +376,7 @@ moderation or alert channels) under `LEARN_INSTRUCTIONS`, in the session
 `state/hermiswag-learning.json`; the first run reads the last 100 messages.
 `modules/hermiswag_learning.py` holds the prompt, that state file
 (`LearningState`), `batches` (prompts of at most 12 000 characters, 600 per
-message, oldest first; up to 200 new messages per channel per run) and
+message, oldest first; up to 2 000 new messages per channel per run) and
 `learnable` (never webhooks; in the conversation channels members only, so
 Poliswag's own replies are not learnt).
 

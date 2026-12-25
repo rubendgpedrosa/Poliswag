@@ -324,7 +324,10 @@ class AccountGuard(LoggingMixin):
                 f"{trip[2] or ''} — {trip[3]} events",
                 "WARNING",
             )
-            await notify_owner(self.poliswag, text, title=title, tag="account_guard")
+            if not await notify_owner(
+                self.poliswag, text, title=title, tag="account_guard"
+            ):
+                self._last_alert.pop(trip[:3], None)  # try again next pass
         await self.check_pool(now)
         self._remember()
 
@@ -336,12 +339,13 @@ class AccountGuard(LoggingMixin):
             return
         if not stats or "ready" not in stats:
             return  # Dragonite didn't answer: no data is not an empty pool
-        self._pool_state, level = pool_step(
+        state, level = pool_step(
             self._pool_state, stats["ready"], self._pool_alert_at, now
         )
         if level is None:
+            self._pool_state = state
             return
-        self._pool_alert_at = now
         title, text = describe_pool(level, stats)
         self._log(f"Account guard: pool {level} — {stats['ready']} ready", "WARNING")
-        await notify_owner(self.poliswag, text, title=title, tag="account_guard")
+        if await notify_owner(self.poliswag, text, title=title, tag="account_guard"):
+            self._pool_state, self._pool_alert_at = state, now

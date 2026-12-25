@@ -47,6 +47,14 @@ CREATE TABLE `pokemon_name` (
   PRIMARY KEY (`pokemon_id`,`form_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Older than the migrations, which only alter it (048).
+CREATE TABLE `tracked_quest_reward` (
+  `target` varchar(255) DEFAULT NULL,
+  `creator` varchar(255) DEFAULT NULL,
+  `createddate` timestamp NOT NULL DEFAULT current_timestamp(),
+  UNIQUE KEY `unique_reward` (`target`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- shiny_link lives here in production (migration 018); migration 040 widens
 -- its alert_areas column, so the suite needs a minimal stand-in.
 CREATE TABLE `shiny_link` (

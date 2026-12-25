@@ -1,7 +1,7 @@
 """Tests for modules.image_generator.ImageGenerator.
 
 Focuses on the async quest-map renderer, the error branches of the async
-HTML→PNG helpers (by making imgkit.from_file raise), and what every render
+HTML→PNG helpers (by making _wkhtmltoimage raise), and what every render
 must keep: local fonts only, one options dict, escaped values.
 
 The renderer writes the page to a temp file it deletes, so a test that wants
@@ -11,6 +11,7 @@ the rendered HTML reads the path it was handed.
 import datetime as dt
 import os
 import re
+import subprocess
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -21,7 +22,11 @@ from PIL import Image, ImageFont
 
 from modules import stat_card, week_board
 from modules.config import Config
-from modules.image_generator import ImageGenerator, _recompress_png
+from modules.image_generator import (
+    ImageGenerator,
+    _recompress_png,
+    _wkhtmltoimage,
+)
 
 
 class TestInit:
@@ -190,7 +195,7 @@ class TestGenerateImageFromAccountStats:
         ig.TEMPLATE_HTML_DIR = str(tmp_path)
         (tmp_path / "accounts.html").write_text("<html>{{ grand_total }}</html>")
         mocker.patch(
-            "modules.image_generator.imgkit.from_file",
+            "modules.image_generator._wkhtmltoimage",
             side_effect=RuntimeError("render failed"),
         )
         result = await ig.generate_image_from_account_stats(_pools())
@@ -205,13 +210,11 @@ class TestGenerateImageFromAccountStats:
         (tmp_path / "accounts.html").write_text("<html>{{ height }}</html>")
         heights = []
 
-        def fake_from_file(path, out, options):
+        def fake_render(path, options):
             heights.append((int(options["height"]), int(rendered(path)[6:-7])))
             return b"IMG"
 
-        mocker.patch(
-            "modules.image_generator.imgkit.from_file", side_effect=fake_from_file
-        )
+        mocker.patch("modules.image_generator._wkhtmltoimage", side_effect=fake_render)
         area = {"Leiria": {"total": 100, "iv": 99}}
         await ig.generate_image_from_account_stats(_pools(level=True), area)
         await ig.generate_image_from_account_stats(_pools(level=False), area)
@@ -225,8 +228,8 @@ class TestGenerateImageFromAccountStats:
         ig.TEMPLATE_HTML_DIR = Config.TEMPLATE_HTML_DIR
         captured = {}
         mocker.patch(
-            "modules.image_generator.imgkit.from_file",
-            side_effect=lambda path, out, options: captured.setdefault(
+            "modules.image_generator._wkhtmltoimage",
+            side_effect=lambda path, options: captured.setdefault(
                 "html", rendered(path)
             )
             or b"IMG",
@@ -251,13 +254,11 @@ class TestGenerateImageFromAccountStats:
         (tmp_path / "accounts.html").write_text("<html>{{ width }}</html>")
         seen = {}
 
-        def fake_from_file(path, out, options):
+        def fake_render(path, options):
             seen.update(options)
             return b"IMG"
 
-        mocker.patch(
-            "modules.image_generator.imgkit.from_file", side_effect=fake_from_file
-        )
+        mocker.patch("modules.image_generator._wkhtmltoimage", side_effect=fake_render)
         await ig.generate_image_from_account_stats(_pools(level=False))
         assert seen["width"] == "1600"
 
@@ -265,8 +266,8 @@ class TestGenerateImageFromAccountStats:
         ig.TEMPLATE_HTML_DIR = Config.TEMPLATE_HTML_DIR
         captured = {}
         mocker.patch(
-            "modules.image_generator.imgkit.from_file",
-            side_effect=lambda path, out, options: captured.setdefault(
+            "modules.image_generator._wkhtmltoimage",
+            side_effect=lambda path, options: captured.setdefault(
                 "html", rendered(path)
             )
             or b"IMG",
@@ -285,8 +286,8 @@ class TestGenerateImageFromAccountStats:
         )
         captured = {}
         mocker.patch(
-            "modules.image_generator.imgkit.from_file",
-            side_effect=lambda path, out, options: captured.setdefault(
+            "modules.image_generator._wkhtmltoimage",
+            side_effect=lambda path, options: captured.setdefault(
                 "html", rendered(path)
             )
             or b"IMG",
@@ -351,13 +352,11 @@ class TestGenerateImageFromAccountStats:
         (tmp_path / "accounts.html").write_text("<html>{{ grand_total }}-v1</html>")
         captured = []
 
-        def fake_from_file(path, out, options):
+        def fake_render(path, options):
             captured.append(rendered(path))
             return b"IMG"
 
-        mocker.patch(
-            "modules.image_generator.imgkit.from_file", side_effect=fake_from_file
-        )
+        mocker.patch("modules.image_generator._wkhtmltoimage", side_effect=fake_render)
 
         await ig.generate_image_from_account_stats(_pools(level=False))
 
@@ -394,14 +393,12 @@ class TestRenderPngLeavesNothingBehind:
     async def test_renders_from_a_file_it_owns_and_then_removes_it(self, ig, mocker):
         seen = {}
 
-        def fake_from_file(path, out, options):
+        def fake_render(path, options):
             seen["path"] = path
             seen["content"] = open(path, encoding="utf-8").read()
             return b"PNG"
 
-        mocker.patch(
-            "modules.image_generator.imgkit.from_file", side_effect=fake_from_file
-        )
+        mocker.patch("modules.image_generator._wkhtmltoimage", side_effect=fake_render)
         result = await ig._render_png(
             "<html>olá</html>", {"format": "png"}, "test image"
         )
@@ -415,13 +412,11 @@ class TestRenderPngLeavesNothingBehind:
     ):
         seen = {}
 
-        def fake_from_file(path, out, options):
+        def fake_render(path, options):
             seen["content"] = open(path, encoding="utf-8").read()
             return b"PNG"
 
-        mocker.patch(
-            "modules.image_generator.imgkit.from_file", side_effect=fake_from_file
-        )
+        mocker.patch("modules.image_generator._wkhtmltoimage", side_effect=fake_render)
         await ig._render_png("<html>x</html>", {"format": "png"}, "test image")
 
         # imgkit prepended this for every string source; a template without its
@@ -431,11 +426,11 @@ class TestRenderPngLeavesNothingBehind:
     async def test_removes_the_file_even_when_the_render_blows_up(self, ig, mocker):
         paths = []
 
-        def boom(path, out, options):
+        def boom(path, options):
             paths.append(path)
             raise OSError("wkhtmltopdf missing")
 
-        mocker.patch("modules.image_generator.imgkit.from_file", side_effect=boom)
+        mocker.patch("modules.image_generator._wkhtmltoimage", side_effect=boom)
         result = await ig._render_png("<html>x</html>", {"format": "png"}, "test image")
 
         assert result is None
@@ -443,9 +438,40 @@ class TestRenderPngLeavesNothingBehind:
 
     async def test_never_touches_the_leaking_stdin_path(self, ig, mocker):
         from_string = mocker.patch("modules.image_generator.imgkit.from_string")
-        mocker.patch("modules.image_generator.imgkit.from_file", return_value=b"PNG")
+        mocker.patch("modules.image_generator._wkhtmltoimage", return_value=b"PNG")
         await ig._render_png("<html>x</html>", {"format": "png"}, "test image")
         from_string.assert_not_called()
+
+
+class TestWkhtmltoimage:
+    """The real process call, with a small script in the renderer's place."""
+
+    @staticmethod
+    def _install(monkeypatch, tmp_path, body):
+        fake = tmp_path / "wkhtmltoimage"
+        fake.write_text(f"#!/bin/sh\n{body}\n")
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+        page = tmp_path / "page.html"
+        page.write_text("<html></html>")
+        return str(page)
+
+    def test_returns_what_the_renderer_writes(self, monkeypatch, tmp_path):
+        page = self._install(monkeypatch, tmp_path, 'printf "%s|" "$@"')
+        out = _wkhtmltoimage(page, {"format": "png", "quiet": ""})
+        assert out.decode() == f"--format|png|--quiet|{page}|-|"
+
+    @pytest.mark.parametrize("body", ["echo broken >&2; exit 1", "echo Error: x >&2"])
+    def test_a_failed_render_raises(self, monkeypatch, tmp_path, body):
+        page = self._install(monkeypatch, tmp_path, body)
+        with pytest.raises(OSError, match="wkhtmltoimage failed"):
+            _wkhtmltoimage(page, {"format": "png"})
+
+    def test_a_hung_render_is_killed(self, monkeypatch, tmp_path):
+        page = self._install(monkeypatch, tmp_path, "exec sleep 60")
+        monkeypatch.setattr("modules.image_generator.RENDER_TIMEOUT", 0.3)
+        with pytest.raises(subprocess.TimeoutExpired):
+            _wkhtmltoimage(page, {"format": "png"})
 
 
 class TestDataUri:
@@ -487,12 +513,12 @@ def capture_render(mocker):
     """Patch the renderer; the dict gets the last page's HTML and options."""
     seen = {}
 
-    def fake_from_file(path, out, options):
+    def fake_render(path, options):
         seen["html"] = rendered(path)
         seen["options"] = options
         return b"IMG"
 
-    mocker.patch("modules.image_generator.imgkit.from_file", side_effect=fake_from_file)
+    mocker.patch("modules.image_generator._wkhtmltoimage", side_effect=fake_render)
     return seen
 
 

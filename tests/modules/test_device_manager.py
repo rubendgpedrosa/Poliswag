@@ -1,4 +1,6 @@
 import asyncio
+import subprocess
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -74,6 +76,22 @@ class TestRun:
         device_manager._recover_session.assert_awaited_once_with("1.2.3.4:5555")
         # the command still runs after the re-handshake
         device_manager._adb.assert_any_call("-s", "1.2.3.4:5555", "reboot", timeout=15)
+
+    async def test_a_silent_phone_costs_a_pass_one_timeout(
+        self, device_manager, mocker
+    ):
+        mocker.patch.object(Config, "ADB_DEVICE", "1.2.3.4:5555")
+        device_manager._adb = AsyncMock(side_effect=RuntimeError("timeout"))
+        assert (await device_manager.phone_health())[0] == "unreachable"
+        waited = device_manager._adb.await_count
+
+        assert await device_manager.wifi_link_ok() is None
+        assert await device_manager.restart_scanner_apps() is False
+        assert device_manager._adb.await_count == waited
+
+        device_manager.start_pass()
+        assert await device_manager.wifi_link_ok() is None
+        assert device_manager._adb.await_count > waited
 
 
 class TestRecoverSession:
@@ -275,6 +293,37 @@ class TestAlertIfOffline:
 
         assert await device_manager.alert_if_offline() is False
 
+    @pytest.mark.parametrize("offline_since", [None, 10_000 - 960])
+    async def test_rotom_without_an_answer_says_nothing_about_the_phone(
+        self, device_manager, mocker, offline_since
+    ):
+        self._prime(device_manager, mocker, now=10_000, offline_since=offline_since)
+        device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
+            return_value=None
+        )
+        device_manager._notify = AsyncMock(return_value=True)
+
+        assert await device_manager.alert_if_offline() is False
+
+        device_manager._notify.assert_not_awaited()
+        assert device_manager._offline_since == offline_since
+
+    async def test_an_alert_discord_refused_is_sent_again(self, device_manager, mocker):
+        self._prime(device_manager, mocker, now=10_000, offline_since=10_000 - 960)
+        device_manager._notify = AsyncMock(side_effect=[False, True])
+        for _ in range(3):
+            await device_manager.alert_if_offline()
+        assert device_manager._notify.await_count == 2
+
+        # The same for the notice that the phone is back.
+        device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
+            return_value=True
+        )
+        device_manager._notify = AsyncMock(side_effect=[False, True])
+        for _ in range(3):
+            await device_manager.alert_if_offline()
+        assert device_manager._notify.await_count == 2
+
     async def test_device_back_online_resets_tracking(self, device_manager, mocker):
         self._prime(device_manager, mocker, now=10_000, offline_since=9_000)
         device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
@@ -293,7 +342,7 @@ class TestAlertIfOffline:
         device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
             return_value=True
         )
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
 
         await device_manager.alert_if_offline()
 
@@ -307,7 +356,7 @@ class TestAlertIfOffline:
         device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
             return_value=True
         )
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
 
         await device_manager.alert_if_offline()
 
@@ -428,7 +477,7 @@ class TestEnsureWifi:
         mocker.patch.object(
             device_manager, "wifi_link_ok", new=AsyncMock(return_value=link)
         )
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
         device_manager._heal_wifi = AsyncMock(return_value=True)
 
     async def test_no_adb_device_does_nothing(self, device_manager, mocker):
@@ -475,6 +524,28 @@ class TestEnsureWifi:
         assert device_manager._heal_wifi.await_count == 2
         device_manager._notify.assert_awaited_once()
 
+    @pytest.mark.parametrize(
+        ("healed", "card_open", "notices"),
+        [(True, True, 1), (False, True, 2), (False, False, 1)],
+    )
+    async def test_the_scanner_card_closes_when_the_link_is_back(
+        self, device_manager, mocker, healed, card_open, notices
+    ):
+        mocker.patch("modules.device_manager.incident_open", return_value=card_open)
+        self._prime(device_manager, mocker, False)
+        device_manager._heal_wifi = AsyncMock(return_value=healed)
+        for _ in range(device_manager.WIFI_DEAD_AFTER):
+            await device_manager.ensure_wifi()
+        assert device_manager._notify.await_args.kwargs == {"up": healed}
+
+        device_manager.wifi_link_ok = AsyncMock(return_value=True)
+        await device_manager.ensure_wifi()
+        await device_manager.ensure_wifi()
+        assert device_manager._notify.await_count == notices
+        if card_open:
+            assert device_manager._notify.await_args.kwargs == {"up": True}
+            assert "link recuperado" in device_manager._notify.await_args.args[0]
+
     async def test_never_reboots(self, device_manager, mocker):
         self._prime(device_manager, mocker, False)
         device_manager.reboot = AsyncMock()
@@ -493,10 +564,46 @@ class TestHealWifi:
         device_manager.run = AsyncMock(return_value=("", "", 0))
         device_manager.wifi_link_ok = AsyncMock(return_value=True)
         assert await device_manager._heal_wifi() is True
-        commands = [call.args[1] for call in device_manager.run.await_args_list]
-        assert any("svc wifi disable" in c for c in commands)
-        assert any("svc wifi enable" in c for c in commands)
-        assert all("su -c" in c for c in commands)
+        command = device_manager.run.await_args.args[1]
+        assert command.startswith("su -c")
+        assert command.index("svc wifi disable") < command.index("svc wifi enable")
+
+    async def test_the_radio_comes_back_without_a_second_adb_call(
+        self, device_manager, mocker, tmp_path
+    ):
+        """adb runs over the Wi-Fi it switches off: a phone whose radio is off
+        gets no more commands, so the one command must do the whole toggle,
+        and return before the radio goes off."""
+        self._prime(device_manager, mocker)
+        calls = tmp_path / "calls"
+        for name, body in {
+            "su": 'exec sh "$@"',
+            "svc": f'echo "$*" >> {calls}',
+            "sleep": f'echo "sleep $1" >> {calls}; exec /bin/sleep 0.5',
+        }.items():
+            (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tmp_path / name).chmod(0o755)
+
+        async def phone(_shell, command, timeout):
+            assert not calls.exists(), "the radio is off: adb cannot arrive"
+            subprocess.run(
+                ["sh", "-c", command],
+                env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+                check=True,
+                timeout=5,
+            )
+            assert "disable" not in (calls.read_text() if calls.exists() else "")
+            return "", "", 0
+
+        device_manager.run = phone
+        device_manager.wifi_link_ok = AsyncMock(return_value=True)
+        assert await device_manager._heal_wifi() is True
+        expected = ["sleep 1", "wifi disable", "sleep 3", "wifi enable"]
+        for _ in range(100):
+            if calls.exists() and calls.read_text().splitlines() == expected:
+                break
+            time.sleep(0.05)
+        assert calls.read_text().splitlines() == expected
 
     async def test_reports_failure_when_link_stays_down(self, device_manager, mocker):
         self._prime(device_manager, mocker)
@@ -522,7 +629,7 @@ class TestOfflineEpisodeSurvivesARestart:
             return_value=connected
         )
         device_manager.poliswag.MOD_CHANNEL = None
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
         mocker.patch("modules.device_manager.time.time", return_value=now)
         return device_manager
 

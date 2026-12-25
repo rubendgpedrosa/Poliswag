@@ -23,32 +23,11 @@ VALUES
   ('moita',      'Moita',         'Moita',      'moita',        'AlertasMoita',    5, 0);
 
 -- Per-player alert areas for shiny predictions, replacing the two flags it
--- was split between. Writers write this column and keep alert_leiria /
--- alert_marinha in step until a later migration drops them.
+-- was split between (alert_leiria, alert_marinha). The one-time copy of those
+-- flags is gone: on a replay it undid a player's later choice of Leiria only.
 ALTER TABLE shiny_link
   ADD COLUMN IF NOT EXISTS alert_areas SET('leiria','marinha','batalha','portodemos','moita')
     NOT NULL DEFAULT 'leiria';
 
--- Backfill only rows still on the column's default: once a row is anything
--- else it has an explicit selection, and a replay must leave it alone.
-UPDATE shiny_link
-SET alert_areas = CONCAT_WS(
-    ',',
-    IF(alert_leiria = 1, 'leiria', NULL),
-    IF(alert_marinha = 1, 'marinha', NULL)
-  )
-WHERE alert_areas = 'leiria'
-  AND NOT (alert_leiria = 1 AND alert_marinha = 0);
-
--- 100IV DMs now cover the same five areas. The SET's bit order is the
--- registry's sort_order, which is what hundo_confirmed_setting stores; the
--- default and every stored value stay valid. MODIFY COLUMN is re-runnable.
-ALTER TABLE pogoleiria.trade_player
-  MODIFY COLUMN hundo_areas SET('leiria','marinha','batalha','portodemos','moita')
-    NOT NULL DEFAULT 'leiria,marinha';
-
--- The site's own copy of where a player hunts shinies (migration 022) takes
--- the same five keys, so saving a newly activated area is not truncated.
-ALTER TABLE pogoleiria.trade_player
-  MODIFY COLUMN shiny_areas SET('leiria','marinha','batalha','portodemos','moita')
-    NOT NULL DEFAULT 'leiria';
+-- The key list of every per-player area SET is in migration 046, once: a
+-- shorter list here would remove the later keys again on each start.

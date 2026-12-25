@@ -133,6 +133,8 @@ class Utility:
         self.error_logger.addHandler(error_file_handler)
 
     async def get_new_pokemongo_version(self):
+        """The version Niantic forces now, when it is not the saved one.
+        The caller saves it (save_pokemongo_version) once it is announced."""
         try:
             session = get_session()
             async with session.get(
@@ -165,18 +167,17 @@ class Utility:
             )
             current_version = result[0]["version"] if result else None
 
-            if retrieved_version != current_version:
-                await self.poliswag.db.execute_query_to_database(
-                    "UPDATE poliswag SET version = %s",
-                    params=(retrieved_version,),
-                )
-                return retrieved_version
-            return None
+            return retrieved_version if retrieved_version != current_version else None
         except Exception as e:
             self.log_to_file(
                 f"Error fetching Pokemon version: {describe_error(e)}", "ERROR"
             )
             return None
+
+    async def save_pokemongo_version(self, version: str) -> None:
+        await self.poliswag.db.execute_query_to_database(
+            "UPDATE poliswag SET version = %s", params=(version,)
+        )
 
     def _log_version_check_failure(self, error: BaseException) -> None:
         """WARNING per failed check; one ERROR when the outage reaches

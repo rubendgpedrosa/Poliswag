@@ -102,5 +102,6 @@ async def fetch_data(endpoint_key, log_fn=None, timeout=20, method="GET", data=N
         _log(f"HTTP error from {endpoint_key}: {e.status} - {e.message}")
         return None
     except Exception as e:
-        _log(f"Error fetching data from {endpoint_key}: {e}")
+        # A timeout has an empty message.
+        _log(f"Error fetching data from {endpoint_key}: {str(e) or type(e).__name__}")
         return None

@@ -214,6 +214,29 @@ class TestGetWorkersWithIssues:
         result = await scanner_status.get_workers_with_issues()
         assert result == _NO_WORKER_DATA
 
+    async def test_an_area_disabled_since_the_last_refresh_is_not_an_outage(
+        self, scanner_status, mocker
+    ):
+        _make_fetch_mock(
+            mocker, {"areas": [_area("Leiria", [_worker(time.time())] * 7)]}
+        )
+
+        async def refresh(log=None):
+            rows = [row for row in scan_areas.active_areas()]
+            for row in rows:
+                row["active"] = int(row["area_key"] == "leiria")
+            scan_areas.install(rows, {})
+            return True
+
+        reread = mocker.patch.object(scan_areas, "refresh", side_effect=refresh)
+        # The last read was a while ago, but still inside its ten minutes.
+        scan_areas._last_attempt -= scan_areas.RETRY_SECONDS + 1
+        result = await scanner_status.get_workers_with_issues()
+        assert (result["downDevicesTotal"], result["expectedWorkersTotal"]) == (0, 7)
+
+        await scanner_status.get_workers_with_issues()
+        reread.assert_awaited_once()
+
     async def test_all_leiria_workers_healthy(self, scanner_status, mocker):
         now = time.time()
         _make_fetch_mock(
@@ -1363,6 +1386,44 @@ class TestMapDiscordAlerts:
         scanner_status.last_all_down_request_time = 0
         await scanner_status.trigger_all_down_action()
         assert discord_alert.await_count == 3
+
+    async def test_a_dead_scanner_database_alerts_once_after_five_minutes(
+        self, scanner_status, mocker
+    ):
+        _, discord_alert = self._setup(scanner_status, mocker)
+        mocker.patch.object(
+            scanner_status, "get_voice_channel", new=AsyncMock(return_value=None)
+        )
+        mocker.patch.object(
+            scanner_status, "_get_seconds_since_last_pokemon", return_value=None
+        )
+        clock = mocker.patch("modules.scanner_status.time.time")
+        for minute in range(0, 121):
+            clock.return_value = 1_000_000 + minute * 60
+            await scanner_status.rename_voice_channels(_ws(0, 0))
+            assert discord_alert.await_count == (1 if minute >= 5 else 0)
+        text = discord_alert.call_args.args[1]
+        assert "Não consigo ler a base de dados do scanner há 5 min." in text
+        assert "telemóvel" not in text
+
+        mocker.patch.object(
+            scanner_status, "_get_seconds_since_last_pokemon", return_value=5
+        )
+        await scanner_status.rename_voice_channels(_ws(0, 0))
+        assert discord_alert.call_args.kwargs["title"] == "Mapa recuperado"
+
+    async def test_an_unknown_phone_state_does_not_blame_the_phone(
+        self, scanner_status, mocker
+    ):
+        dashboard, discord_alert = self._setup(scanner_status, mocker)
+        scanner_status.poliswag.account_monitor.is_device_connected = AsyncMock(
+            return_value=None
+        )
+        await scanner_status.trigger_all_down_action()
+        text = discord_alert.call_args.args[1]
+        assert "Não consegui ver o estado do telemóvel." in text
+        payload = dashboard.call_args.kwargs["data"]
+        assert payload["value"]["device_status"] is False
 
     async def test_failed_dashboard_does_not_block_discord(
         self, scanner_status, mocker

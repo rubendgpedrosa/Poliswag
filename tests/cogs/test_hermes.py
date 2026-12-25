@@ -207,6 +207,9 @@ async def test_timeout_denies_and_disables_buttons(cog):
         "cat credentials.json",
         "ssh-rsa ABC",
         "A" * 60,
+        "/" + "A" * 60,
+        "Ab3/" * 16,
+        "https://hooks.example.com/services/T00000000/B00000000/" + "x" * 24,
     ],
 )
 def test_approval_card_hides_possible_credentials(command):
@@ -214,6 +217,14 @@ def test_approval_card_hides_possible_credentials(command):
     assert command not in text
     assert "ocultados" in text
     assert "Reiniciar serviço" in text
+
+
+def test_approval_card_shows_the_path_and_masks_only_the_key():
+    path = "/srv/projects/website/releases/current/public/images/old"
+    text = approval_details({"command": f"rm -r {path} {'A' * 60} ./x{path}/a.b{path}"})
+    assert text == (
+        f"**Comando:** rm -r {path} (detalhes ocultados) ./x{path}/a.b{path}"
+    )
 
 
 async def test_approval_callback_renders_private_card_and_closes_view(cog, monkeypatch):

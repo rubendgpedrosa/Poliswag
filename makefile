@@ -14,7 +14,7 @@ endif
 # Database credentials (read from .env so migrate works in any environment)
 DB_USER := $(shell grep -s '^DB_USER=' $(ENV_FILE) | cut -d '=' -f2 | tr -d '"' | tr -d "'" | tr -d ' ')
 DB_PASSWORD := $(shell grep -s '^DB_PASSWORD=' $(ENV_FILE) | cut -d '=' -f2 | tr -d '"' | tr -d "'" | tr -d ' ')
-DB_NAME := $(shell grep -s '^DB_NAME=' $(ENV_FILE) | cut -d '=' -f2 | tr -d '"' | tr -d "'" | tr -d ' ')
+DB_NAME := $(shell grep -s '^DB_POLISWAG=' $(ENV_FILE) | cut -d '=' -f2 | tr -d '"' | tr -d "'" | tr -d ' ')
 
 # Directory for mock data
 MOCK_DATA_DIR := mock_data
@@ -119,11 +119,13 @@ check: ## Run format, lint and tests (SQL suites require make test-sql)
 	docker compose -f $(DOCKER_COMPOSE_FILE) exec $(CONTAINER_NAME) pytest
 	@echo "All checks passed."
 
+# In the environment, not on the command line, where every process can see it.
+migrate: export MYSQL_PWD := $(DB_PASSWORD)
 migrate: ## Apply all SQL migrations in migrations/ to the database
 	@echo "Applying migrations..."
 	@for f in migrations/*.sql; do \
 	  echo "  applying $$f..."; \
-	  docker exec -i db \
-	    mysql -u$(DB_USER) -p$(DB_PASSWORD) $(DB_NAME) < $$f; \
+	  docker exec -i -e MYSQL_PWD db \
+	    mysql -u$(DB_USER) $(DB_NAME) < $$f; \
 	done
 	@echo "Migrations applied."

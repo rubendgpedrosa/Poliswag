@@ -131,6 +131,9 @@ class AccountMonitor(LoggingMixin):
         # The headline of the card in the channel and when it was drawn
         # (monotonic); None until this process has drawn it once, so a
         # restart always redraws.
+        # Rotom's answer for the health pass under way, in a 1-tuple because
+        # the answer can be None (start_pass).
+        self._pass_device = None
         self._card_headline = None
         self._card_drawn_at = 0.0
 
@@ -211,14 +214,26 @@ class AccountMonitor(LoggingMixin):
             )
         return pools
 
+    def start_pass(self) -> None:
+        """A new health pass: the next question about the phone asks Rotom
+        again, the ones after it reuse the answer. A Rotom that does not
+        answer then costs a pass one timeout, not four."""
+        self._pass_device = None
+
+    async def _pass_reading(self):
+        if self._pass_device is None:
+            self._pass_device = (await self._fetch_device("device_status"),)
+        return self._pass_device[0]
+
     async def get_device_snapshot(self):
-        """Connectivity flag + worker counters from a single Rotom fetch."""
-        device = await self._fetch_device("device_status")
+        """Connectivity flag + worker counters from the pass's Rotom reading.
+        `connected` is None when Rotom did not answer: the phone is unknown."""
+        device = await self._pass_reading()
         if device is None:
-            return {"connected": False, "workers": {"total": 0, "in_use": 0}}
+            return {"connected": None, "workers": {"total": 0, "in_use": 0}}
         return {"connected": device["connected"], "workers": device["workers"]}
 
-    async def is_device_connected(self):
+    async def is_device_connected(self) -> bool | None:
         return (await self.get_device_snapshot())["connected"]
 
     async def connected_worker_count(self) -> int | None:
@@ -227,10 +242,8 @@ class AccountMonitor(LoggingMixin):
         An offline phone counts as 0. None is kept apart from 0 because the
         recovery ladder treats "rotom-ng is down" and "no workers" differently.
         """
-        device_status = await fetch_data("device_status", log_fn=self._log)
-        if device_status is None:
-            return None
-        return _worker_counts(device_status.get("devices") or [])["total"]
+        device = await self._pass_reading()
+        return None if device is None else device["workers"]["total"]
 
     async def build_account_card(self, pools=None):
         """PNG bytes of the account card (both pools + area footer), or None.

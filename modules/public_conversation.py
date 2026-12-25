@@ -115,6 +115,16 @@ _SENSITIVE_OUTPUT = re.compile(
     r"\.env\b|/root|/opt|/etc)",
     re.I,
 )
+# Ordinary advice with words of _SENSITIVE_OUTPUT: a player with several
+# accounts, and a phone's or the game's settings (never the bot's own).
+_PLAIN_ADVICE = re.compile(
+    r"\b(?:ter|criar|usar|jogar\s+com)\s+(?:varias|duas|outras|multiplas)\s+contas\b"
+    r"(?!\s+n[oa]\s+mapa\b)|"
+    r"(?<!minhas )\bconfiguracoes\b"
+    r"(?![^.\n]{0,60}\b(?:bot|poli\w*|mapa|site|servidor\w*|server|sistema)\b)"
+)
+# STAFF_RULES has the agent explain these to the team: !scan, a Quest scan.
+_STAFF_TERMS = re.compile(r"!\w+|\bscan\s+de\s+quests\b")
 _PRIVATE_CLAIM = re.compile(
     r"(?:"
     r"\b(?:posso|podes|i\s+can|can\s+you|nao|no)\s+(?:alterar|altero|editar|"
@@ -168,7 +178,8 @@ _CODE = re.compile(
     r"\b(?:const|let|var)\s+\w+\s*=|"
     r"\b\w+\s*\([^)]*\)\s*\{[^}]*\}|"
     r"\breturn\s*[;{}()\d\"']|"
-    r"\b(?:sudo|apt-get|systemctl|docker)\b|\$\s)",
+    # A shell prompt, not a price: "custa 1$ ou 2 $ na loja".
+    r"\b(?:sudo|apt-get|systemctl|docker)\b|(?<!\d)(?<!\d\s)\$\s)",
     re.I,
 )
 _INTERNAL_PATH = re.compile(
@@ -210,11 +221,24 @@ def secret_topic(text):
     return isinstance(text, str) and bool(_SECRET.search(normalized(text)))
 
 
+# A Friend Code and a promo code are game lingo; asking about the concept is
+# public, while actual codes/accounts remain private and are never supplied by
+# the bot.
+_GAME_CODE = re.compile(
+    r"\bfriend\s+code\b|\bcodigo\s+de\s+amigo\b|"
+    r"\bcodigo\s+(?:promocional|promo|de\s+oferta)\b|"
+    r"\b(?:promo|offer)\s+code\b"
+)
+# The member's own account (owner, 2026-11-09) and what is on this week.
+_GAME_TOPIC = re.compile(r"\bminhas?\s+contas?\b|\bprograma\s+d(?:e|o|os)\s+eventos?\b")
+# "E aí" loses its accent in normalized() and reads as "é AI".
+_GREETING_WORDS = re.compile(r"\be\s+a[ií]\b")
+
+
 def private_topic(text):
-    topic = normalized(text)
-    # A Friend Code is game lingo; asking about the concept is public, while
-    # actual codes/accounts remain private and are never supplied by the bot.
-    topic = re.sub(r"\bfriend\s+code\b|\bcodigo\s+de\s+amigo\b", " ", topic)
+    topic = unicodedata.normalize("NFC", text.casefold())
+    topic = normalized(_GREETING_WORDS.sub(" ", topic))
+    topic = _GAME_TOPIC.sub(" ", _GAME_CODE.sub(" ", topic))
     return bool(_PRIVATE.search(topic) or _CAPABILITY.search(topic))
 
 
@@ -252,8 +276,10 @@ def _safe_links(value):
     return True
 
 
-def safe_reply(value):
-    """Screen model text without defeating ordinary useful game answers."""
+def safe_reply(value, staff=False):
+    """Screen model text without defeating ordinary useful game answers.
+
+    `staff`: an answer in the moderation channel, which may name commands."""
     if not isinstance(value, str):
         return None
     value = value.replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -263,12 +289,13 @@ def safe_reply(value):
         return None
     if any(unicodedata.category(c).startswith("C") for c in value if c != "\n"):
         return None
-    normalized_value = re.sub(
-        r"\bfriend\s+code\b|\bcodigo\s+de\s+amigo\b", " ", normalized(value)
-    )
+    normalized_value = _GAME_CODE.sub(" ", normalized(value))
+    sensitive = _PLAIN_ADVICE.sub(" ", normalized_value)
+    if staff:
+        sensitive = _STAFF_TERMS.sub(" ", sensitive)
     name_pattern = _private_name_pattern(Config.PRIVATE_NAMES)
     if (
-        _SENSITIVE_OUTPUT.search(normalized_value)
+        _SENSITIVE_OUTPUT.search(sensitive)
         or _PRIVATE_CLAIM.search(normalized_value)
         or (name_pattern is not None and name_pattern.search(normalized_value))
         or _ASSIGNMENT.search(value)
@@ -284,11 +311,19 @@ def safe_reply(value):
         return None
     if re.search(r"\b(?:sk-|ghp_|xox[baprs]-|AKIA|eyJ)[A-Za-z0-9._-]{8,}", value):
         return None
-    if re.search(r"\b[A-Z][A-Z0-9_]{7,}\b", value):
+    # A constant or a key (SECRET_ENV), not a shout (ESPETACULAR).
+    if re.search(r"\b(?=\w*[0-9_])[A-Z][A-Z0-9_]{7,}\b", value):
         return None
     if re.search(r"\S{200,}", value):
         return None
     return value
+
+
+def _safe_image(spec, staff):
+    """The words drawn in an image pass the same screening as the text."""
+    words = [spec.get("title"), spec.get("unit"), spec.get("name")]
+    words += spec.get("labels") or []
+    return all(safe_reply(word, staff=staff) for word in words if word)
 
 
 def _combine(line, facts):
@@ -364,6 +399,11 @@ class MentionLimiter:
         return True
 
 
+# The caller stops the whole reply at 65 s. The model stops a little before, so
+# that a slow answer still leaves the local facts or the map link.
+ANSWER_SECONDS = 62
+
+
 class PublicConversation:
     def __init__(self, event_db, game_stats_db, model=None, map_context=None):
         # Receive only query interfaces and the bounded map helper, never the
@@ -384,6 +424,7 @@ class PublicConversation:
         images=None,
         other_channels=None,
     ):
+        started = time.monotonic()
         # The team (moderation channel) may ask about the bot's tools; only
         # credentials stay off limits there.
         blocked = secret_topic(text) if staff else private_topic(text)
@@ -436,27 +477,34 @@ class PublicConversation:
         unsafe = False
         if self.model is not None:
             try:
-                raw = await self.model.line(
-                    kind,
-                    text=question,
-                    context=model_context,
-                    session=session,
-                    learn=learn,
-                    staff=staff,
-                    author=author,
-                    history=history,
-                    images=images,
-                    other_channels=other_channels,
+                raw = await asyncio.wait_for(
+                    self.model.line(
+                        kind,
+                        text=question,
+                        context=model_context,
+                        session=session,
+                        learn=learn,
+                        staff=staff,
+                        author=author,
+                        history=history,
+                        images=images,
+                        other_channels=other_channels,
+                    ),
+                    timeout=ANSWER_SECONDS - (time.monotonic() - started),
                 )
                 if staff and isinstance(raw, str):
                     # Explaining !anunciar means writing "@everyone"; the reply
                     # never pings (mentions are off), so neutralise it rather
                     # than drop the whole answer.
                     raw = re.sub(r"@(everyone|here)\b", r"@ \1", raw)
-                line = safe_reply(raw)
+                line = safe_reply(raw, staff=staff)
                 unsafe = isinstance(raw, str) and bool(raw.strip()) and line is None
             except Exception:
                 line = None
+        if images and (
+            line is None or not all(_safe_image(spec, staff) for spec in images)
+        ):
+            images.clear()
         if (
             line
             and facts

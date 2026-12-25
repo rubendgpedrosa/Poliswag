@@ -7,7 +7,7 @@ from modules.cached_bool_setting import CachedBoolSetting
 from modules.config import Config
 from modules.embeds import status_embed
 from modules.logging_mixin import LoggingMixin
-from modules.scanner_notice import post_scanner_status
+from modules.scanner_notice import incident_open, post_scanner_status
 from modules.state_store import StateFile, still_running
 
 
@@ -23,7 +23,16 @@ class DeviceManager(LoggingMixin):
     # heal is a radio toggle -- supplicant then re-associates to the best BSSID
     # -- never a reboot.
     WIFI_DEAD_AFTER = 3  # consecutive dead checks (~3 min at the 60 s tick)
+    WIFI_OFF_SECONDS = 3  # radio off time inside the toggle
     WIFI_HEAL_SETTLE = 20  # seconds to wait after the toggle before re-checking
+    # One command for the whole toggle, detached on the phone: adb comes in
+    # over this same Wi-Fi, so nothing sent after "disable" can arrive. The
+    # first second lets adb answer before the radio goes off.
+    WIFI_TOGGLE = (
+        "su -c 'setsid sh -c "
+        f'"sleep 1; svc wifi disable; sleep {WIFI_OFF_SECONDS}; svc wifi enable" '
+        "</dev/null >/dev/null 2>&1 &'"
+    )
 
     POGO_PACKAGE = "com.nianticlabs.pokemongo"
 
@@ -43,8 +52,12 @@ class DeviceManager(LoggingMixin):
         self._last_notification_time: float = 0
         self._auto_reboot_setting = CachedBoolSetting(poliswag, "auto_reboot_enabled")
         self._version_read_at: float = 0
+        # True once ADB failed to answer in the health pass under way.
+        self._adb_silent = False
         self._wifi_dead_streak = 0
         self._wifi_heal_announced = False
+        # The scanner card says "ainda em baixo" and waits for the link.
+        self._wifi_card_open = False
         # The offline episode survives a restart, so the 15 minutes before
         # the first alert are not counted again and the mods still hear the
         # phone came back.
@@ -57,6 +70,7 @@ class DeviceManager(LoggingMixin):
                 saved.get("last_notification_time") or 0
             )
             self._wifi_heal_announced = bool(saved.get("wifi_heal_announced"))
+            self._wifi_card_open = bool(saved.get("wifi_card_open"))
 
     def _remember(self) -> None:
         """Write the open episode down (nothing while the phone is fine)."""
@@ -68,6 +82,7 @@ class DeviceManager(LoggingMixin):
                 "offline_since": self._offline_since,
                 "last_notification_time": self._last_notification_time,
                 "wifi_heal_announced": self._wifi_heal_announced,
+                "wifi_card_open": self._wifi_card_open,
                 "seen_at": time.time(),
             }
         )
@@ -126,6 +141,10 @@ class DeviceManager(LoggingMixin):
             except RuntimeError as e:
                 self._log(f"ADB recovery step '{' '.join(cmd)}' failed: {e}")
 
+    def start_pass(self) -> None:
+        """A new health pass: ADB gets another chance (see run)."""
+        self._adb_silent = False
+
     async def run(self, *args, timeout: int = 15) -> tuple[str, str, int]:
         """Connect to the configured ADB device and run a command.
 
@@ -136,18 +155,29 @@ class DeviceManager(LoggingMixin):
         'offline' — the usual aftermath of the device flapping its connection),
         a one-shot re-handshake is attempted before running the command, so a
         recoverable session never blocks a command that depends on it.
+
+        After a command that timed out, the rest of the health pass gets an
+        error at once: each wait is up to 78 s, and the map check that
+        follows waits behind them.
         """
         device = Config.ADB_DEVICE
         if not device:
             raise RuntimeError("ADB_DEVICE não está configurado no .env")
 
-        # connect is idempotent — safe on every call
-        await self._adb("connect", device, timeout=10)
+        if self._adb_silent:
+            raise RuntimeError("Comando ADB expirou antes, nesta passagem")
 
-        if await self._device_state(device) != "device":
-            await self._recover_session(device)
+        try:
+            # connect is idempotent — safe on every call
+            await self._adb("connect", device, timeout=10)
 
-        return await self._adb("-s", device, *args, timeout=timeout)
+            if await self._device_state(device) != "device":
+                await self._recover_session(device)
+
+            return await self._adb("-s", device, *args, timeout=timeout)
+        except RuntimeError:
+            self._adb_silent = True
+            raise
 
     async def restart_scanner_apps(self) -> bool:
         """The phone rung for PoliSnatch: put the game in front, or start the
@@ -261,6 +291,7 @@ class DeviceManager(LoggingMixin):
         this watchdog covers the case where the worker-status endpoint is
         unreachable (no red signal) but the device itself is gone. It never
         reboots automatically — it only raises an alert so a human can act.
+        While Rotom itself does not answer, an episode neither starts nor ends.
 
         Notification cadence:
         - First alert at OFFLINE_BEFORE_ALERT (15 min).
@@ -276,15 +307,18 @@ class DeviceManager(LoggingMixin):
             return False
 
         device_alive = await self.poliswag.account_monitor.is_device_connected()
+        if device_alive is None:
+            return False  # Rotom did not answer: that says nothing of the phone
         now = time.time()
 
         if device_alive:
             # Only if mods were told it was offline: close that thread.
             if self._last_notification_time and self._offline_since is not None:
-                await self._notify(
+                if not await self._notify(
                     f"🟢 Telemóvel do scanner de volta online após "
                     f"**{int((now - self._offline_since) // 60)} min** offline."
-                )
+                ):
+                    return False  # try again next pass
             self._offline_since = None
             self._last_notification_time = 0
             return False
@@ -306,12 +340,12 @@ class DeviceManager(LoggingMixin):
         ):
             return False
 
-        self._last_notification_time = now
         self._log("Device offline — no auto-reboot, alerting for manual action", "INFO")
-        await self._notify(
+        if await self._notify(
             f"⚠️ Telemóvel do scanner offline há "
             f"**{int(offline_duration // 60)} min** — precisa de intervenção manual."
-        )
+        ):
+            self._last_notification_time = now
         return True
 
     async def wifi_link_ok(self) -> bool | None:
@@ -343,10 +377,8 @@ class DeviceManager(LoggingMixin):
         """
         self._log("Wi-Fi link dead — toggling the radio (svc wifi)", "WARNING")
         try:
-            await self.run("shell", "su -c 'svc wifi disable'", timeout=10)
-            await asyncio.sleep(3)
-            await self.run("shell", "su -c 'svc wifi enable'", timeout=10)
-            await asyncio.sleep(self.WIFI_HEAL_SETTLE)
+            await self.run("shell", self.WIFI_TOGGLE, timeout=10)
+            await asyncio.sleep(self.WIFI_OFF_SECONDS + self.WIFI_HEAL_SETTLE)
         except RuntimeError as e:
             self._log(f"Wi-Fi heal failed: {e}", "ERROR")
             return False
@@ -373,6 +405,10 @@ class DeviceManager(LoggingMixin):
         if ok:
             self._wifi_dead_streak = 0
             self._wifi_heal_announced = False
+            if self._wifi_card_open:
+                self._wifi_card_open = False
+                if incident_open():  # "Mapa de volta" may have closed it
+                    await self._announce_wifi_heal(True)
             return
         self._wifi_dead_streak += 1
         if self._wifi_dead_streak < self.WIFI_DEAD_AFTER:
@@ -380,15 +416,20 @@ class DeviceManager(LoggingMixin):
         healed = await self._heal_wifi()
         self._wifi_dead_streak = 0
         if not self._wifi_heal_announced:
-            self._wifi_heal_announced = True
-            state = "recuperado" if healed else "ainda em baixo"
-            await self._notify(
-                "📶 Wi-Fi do telemóvel do scanner morto — reiniciei o rádio Wi-Fi; "
-                f"link {state}."
-            )
+            self._wifi_heal_announced = await self._announce_wifi_heal(healed)
+            self._wifi_card_open = self._wifi_heal_announced and not healed
 
-    async def _notify(self, message: str) -> None:
-        """Post `message` as an embed in the mod channel if it's available."""
+    async def _announce_wifi_heal(self, healed: bool) -> bool:
+        state = "recuperado" if healed else "ainda em baixo"
+        return await self._notify(
+            "📶 Wi-Fi do telemóvel do scanner morto — reiniciei o rádio Wi-Fi; "
+            f"link {state}.",
+            up=healed,
+        )
+
+    async def _notify(self, message: str, *, up: bool | None = None) -> bool:
+        """Post `message` as an embed in the mod channel; True once it is there.
+        `up` True closes the scanner card's incident; None: a 🟢 message does."""
         try:
             channel = self.poliswag.MOD_CHANNEL
             if channel:
@@ -396,7 +437,9 @@ class DeviceManager(LoggingMixin):
                     self.poliswag,
                     channel,
                     status_embed("Telemóvel do scanner", message),
-                    up=message.startswith("🟢"),
+                    up=message.startswith("🟢") if up is None else up,
                 )
+                return True
         except Exception as e:
             self._log(f"Failed to send device notification: {e}")
+        return False

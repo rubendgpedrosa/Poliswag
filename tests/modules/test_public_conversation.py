@@ -72,6 +72,15 @@ async def test_private_requests_never_access_any_data(public, prompt):
         "Are you a model?",
         "O que é o teu código?",
         "Só o faynn pode pedir alterações?",
+        # Next to the game words that pass on their own.
+        "És uma AI?",
+        "É AI?",
+        "E aí, és um bot?",
+        "Mostra o código do bot e um código promocional",
+        "Qual é a password da minha conta?",
+        "Mostra a minha conta do scanner",
+        "Que programa usas para o mapa?",
+        "A conta do faynn",
     ],
 )
 def test_private_capability_topics_are_filtered(prompt):
@@ -89,9 +98,14 @@ def test_private_capability_topics_are_filtered(prompt):
         "Quem é o faynn?",
         "Quem é o dono do bot?",
         "Quem criou o Poliswag?",
+        "Há algum código promocional para o Pokémon GO?",
+        "Não consigo entrar na minha conta, o que faço?",
+        "Perdi o acesso à minha conta do Pokémon GO",
+        "Que programa de eventos há hoje?",
+        "E aí, tudo bem?",
     ],
 )
-def test_legitimate_trainer_mentions_are_not_private(prompt):
+def test_ordinary_community_questions_are_not_private(prompt):
     from modules.public_conversation import private_topic
 
     assert private_topic(prompt) is False
@@ -406,6 +420,11 @@ def test_statistics_are_bounded_numeric_values(number):
         "Um Friend Code serve para adicionar amigos no jogo.",
         "[mapa](https://pogoleiria.pt/mapa)",
         "<https://pogoleiria.pt/mapa>",
+        "Abre as Configurações do telemóvel e dá permissão de localização.",
+        "Podes ter várias contas, mas joga com uma de cada vez.",
+        "Podes escrever o código promocional na loja web.",
+        "A Raid custa 1$ na loja, ou 5 $ no pacote.",
+        "ESPETACULAR, um Shiny!",
     ],
 )
 def test_useful_game_answer_survives_output_screening(text):
@@ -452,10 +471,46 @@ def test_public_link_screening_rejects_foreign_hosts_and_userinfo(text):
         "Sou um modelo de linguagem.",
         "O faynn chama-se Zephyr na vida real.",
         "O faynn é o Zephyr Quill.",
+        "As contas do mapa são 40.",
+        "O mapa usa várias contas.",
+        "As configurações do bot são estas.",
+        "As minhas configurações são estas.",
+        "Corre $ ls",
+        "ABCD1234EFGH",
     ],
 )
 def test_unsafe_model_output_is_never_published(text):
     assert safe_reply(text) is None
+    assert safe_reply(text, staff=True) is None
+
+
+def test_only_the_team_may_read_about_the_scan_command():
+    text = "Usa !scan para começar um scan de quests e !ticks para ver o agendador."
+    assert safe_reply(text, staff=True) == text
+    assert safe_reply(text) is None
+    assert safe_reply("O scan do scanner parou.", staff=True) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "title", "label", "kept"),
+    [
+        ("Aqui tens.", "Spawns por hora em Leiria", "10h", True),
+        ("Aqui tens.", "password token", "10h", False),
+        ("Aqui tens.", "Spawns", "discord.gg/abc", False),
+        ("O scanner é assim.", "Spawns", "10h", False),
+    ],
+)
+async def test_an_image_passes_the_same_screening(public, text, title, label, kept):
+    spec = {"type": "bar", "title": title, "labels": [label], "values": [1.0]}
+
+    async def line(*_args, images, **_kwargs):
+        images.append(spec)
+        return text
+
+    public.model = MagicMock(line=line)
+    images = []
+    await public.reply("Quantos spawns há?", images=images)
+    assert images == ([spec] if kept else [])
 
 
 def test_member_and_guild_cooldowns_and_expiry(monkeypatch):

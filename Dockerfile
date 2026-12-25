@@ -20,7 +20,8 @@ RUN apt-get update && \
 # Standalone docker compose v2 binary — used by StackRecovery to force-recreate
 # the scanner containers over the host's docker.sock (mounted in prod compose)
 ADD https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 /usr/local/bin/docker-compose
-RUN chmod +x /usr/local/bin/docker-compose
+RUN echo "383ce6698cd5d5bbf958d2c8489ed75094e34a77d340404d9f32c4ae9e12baf0  /usr/local/bin/docker-compose" | sha256sum -c - && \
+    chmod +x /usr/local/bin/docker-compose
 
 WORKDIR /app
 

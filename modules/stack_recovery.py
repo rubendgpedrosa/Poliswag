@@ -83,6 +83,7 @@ class StackRecovery(LoggingMixin):
         self._session_guard_deferred = False
         self._game_update_reason = ""
         self._game_update_announced = False
+        self._game_update_owner_told = False
         self._auto_recreate_setting = CachedBoolSetting(
             poliswag, "auto_recreate_enabled"
         )
@@ -97,6 +98,9 @@ class StackRecovery(LoggingMixin):
             self._wait_announced = bool(saved.get("wait_announced"))
             self._session_wait_announced = bool(saved.get("session_wait_announced"))
             self._game_update_announced = bool(saved.get("game_update_announced"))
+            self._game_update_owner_told = bool(
+                saved.get("game_update_owner_told", self._game_update_announced)
+            )
             self._game_update_reason = str(saved.get("game_update_reason") or "")
 
     def _remember(self) -> None:
@@ -111,6 +115,7 @@ class StackRecovery(LoggingMixin):
                 "wait_announced": self._wait_announced,
                 "session_wait_announced": self._session_wait_announced,
                 "game_update_announced": self._game_update_announced,
+                "game_update_owner_told": self._game_update_owner_told,
                 "game_update_reason": self._game_update_reason,
                 "seen_at": time.time(),
             }
@@ -142,6 +147,7 @@ class StackRecovery(LoggingMixin):
                 self._recovery_attempts
                 or self._wait_announced
                 or self._session_wait_announced
+                or self._game_update_announced
             ):
                 await self._announce_recovered(now - self._red_since)
             self._red_since = None
@@ -149,6 +155,7 @@ class StackRecovery(LoggingMixin):
             self._wait_announced = False
             self._session_wait_announced = False
             self._game_update_announced = False
+            self._game_update_owner_told = False
             if workers:
                 await self.poliswag.device_manager.remember_working_version()
             return False
@@ -156,8 +163,9 @@ class StackRecovery(LoggingMixin):
         if self._red_since is None:
             self._red_since = now
 
-        if problem == "game_updated" and not self._game_update_announced:
-            self._game_update_announced = True
+        if problem == "game_updated" and not (
+            self._game_update_announced and self._game_update_owner_told
+        ):
             await self._announce_game_update()
 
         if not await self.get_auto_recreate_enabled():
@@ -171,8 +179,7 @@ class StackRecovery(LoggingMixin):
         action = self.ACTIONS[problem][due - 1]
         if action is None:
             if problem in ("no_data", "unreachable") and not self._wait_announced:
-                self._wait_announced = True
-                await self._announce_waiting(problem, elapsed)
+                self._wait_announced = await self._announce_waiting(problem, elapsed)
             return False
 
         # Rungs whose time has passed are spent, so a late first action
@@ -259,8 +266,7 @@ class StackRecovery(LoggingMixin):
             f"Scanner reset deferred to preserve account sessions: {reason}", "INFO"
         )
         if not self._session_wait_announced:
-            self._session_wait_announced = True
-            await self._notify(
+            self._session_wait_announced = await self._notify(
                 "🟠 Reinício do scanner adiado",
                 "Ainda há contas em utilização ou não consegui confirmar que "
                 "todas as sessões terminaram. O reinício fica adiado para evitar "
@@ -293,7 +299,8 @@ class StackRecovery(LoggingMixin):
         )
 
     async def _announce_game_update(self) -> None:
-        """Right away, to the mods and the owner: the cause and the fix."""
+        """Right away, to the mods and the owner, once each: the cause and
+        the fix. What Discord refused is sent again on the next pass."""
         text = (
             f"{self._game_update_reason}.\n"
             "A Play Store atualizou o Pokémon GO e a release do PoliSnatch ainda "
@@ -301,11 +308,14 @@ class StackRecovery(LoggingMixin):
             "não resolve: é preciso publicar uma release do PoliSnatch para esta "
             "versão, ou repor a versão anterior no telemóvel."
         )
-        await self._notify(
-            "🔴 Mapa em baixo: o jogo foi atualizado", text, discord.Color.red()
-        )
+        if not self._game_update_announced:
+            self._game_update_announced = await self._notify(
+                "🔴 Mapa em baixo: o jogo foi atualizado", text, discord.Color.red()
+            )
+        if self._game_update_owner_told:
+            return
         try:
-            await notify_owner(
+            self._game_update_owner_told = await notify_owner(
                 self.poliswag,
                 text,
                 title="🔴 Scanner: jogo atualizado",
@@ -314,23 +324,22 @@ class StackRecovery(LoggingMixin):
         except Exception as error:
             self._log(f"Owner game-update alert failed: {type(error).__name__}")
 
-    async def _announce_waiting(self, problem: str, elapsed: float) -> None:
+    async def _announce_waiting(self, problem: str, elapsed: float) -> bool:
         minutes = int(elapsed // 60)
         if problem == "no_data":
-            await self._notify(
+            return await self._notify(
                 f"🟠 Mapa sem dados há {minutes} min",
                 "O telemóvel está ligado ao scanner, mas não chegam dados "
                 "(contas ou servidores do jogo). Reiniciar não resolve; "
                 "fico à espera.",
                 discord.Color.orange(),
             )
-        else:
-            await self._notify(
-                f"🔴 Mapa em baixo há {minutes} min",
-                "Não consigo chegar ao telemóvel (desligado ou sem rede). "
-                "É preciso intervir manualmente.",
-                discord.Color.red(),
-            )
+        return await self._notify(
+            f"🔴 Mapa em baixo há {minutes} min",
+            "Não consigo chegar ao telemóvel (desligado ou sem rede). "
+            "É preciso intervir manualmente.",
+            discord.Color.red(),
+        )
 
     async def _announce_recovered(self, red_duration: float) -> None:
         await self._notify(
@@ -422,11 +431,14 @@ class StackRecovery(LoggingMixin):
             self._log(f"Error recreating services: {e}")
             return False
 
-    async def _notify(self, title: str, description: str, color: discord.Color) -> None:
+    async def _notify(self, title: str, description: str, color: discord.Color) -> bool:
+        """True once the mod channel has the notice."""
         try:
             channel = self.poliswag.MOD_CHANNEL
             if channel:
                 embed = status_embed(title, description, color=color)
                 await post_scanner_status(self.poliswag, channel, embed)
+                return True
         except Exception as e:
             self._log(f"Failed to send stack recovery notification: {e}")
+        return False

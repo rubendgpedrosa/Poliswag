@@ -459,7 +459,9 @@ class TestGetNewPokemongoVersion:
         assert result is None
         util.poliswag.db.execute_query_to_database.assert_not_called()
 
-    async def test_updates_db_and_returns_version_when_changed(self, util, mocker):
+    async def test_returns_a_changed_version_and_saves_it_only_when_told(
+        self, util, mocker
+    ):
         response = MagicMock()
         response.status = 200
 
@@ -489,7 +491,11 @@ class TestGetNewPokemongoVersion:
         util.poliswag.db.get_data_from_database.return_value = [{"version": "1.0.0"}]
         result = await util.get_new_pokemongo_version()
         assert result == "2.0.0"
-        util.poliswag.db.execute_query_to_database.assert_called_once()
+        util.poliswag.db.execute_query_to_database.assert_not_called()
+        await util.save_pokemongo_version(result)
+        util.poliswag.db.execute_query_to_database.assert_called_once_with(
+            "UPDATE poliswag SET version = %s", params=("2.0.0",)
+        )
 
     async def test_non_200_returns_none(self, util, mocker):
         response = MagicMock()
@@ -550,7 +556,6 @@ class TestGetNewPokemongoVersion:
         util.poliswag.db.get_data_from_database.return_value = []
         result = await util.get_new_pokemongo_version()
         assert result == "3.0.0"
-        util.poliswag.db.execute_query_to_database.assert_called_once()
 
     async def test_request_uses_bounded_timeout(self, util, mocker):
         response = MagicMock()

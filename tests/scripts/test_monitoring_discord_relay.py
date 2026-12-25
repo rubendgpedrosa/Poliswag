@@ -2,9 +2,11 @@
 
 import copy
 import json
+import socket
 import stat
+import time
 from http.client import HTTPConnection
-from http.server import HTTPServer
+from http.server import HTTPServer, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
@@ -225,6 +227,63 @@ def test_webhook_delivery_failure_returns_retryable_status(tmp_path):
     thread.start()
     try:
         assert request(server) == 503
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_an_idle_connection_does_not_stop_the_alerts(monkeypatch):
+    started = []
+
+    class Server(ThreadingHTTPServer):
+        def serve_forever(self):
+            started.append(self)
+            super().serve_forever()
+
+    monkeypatch.setattr(relay, "ThreadingHTTPServer", Server)
+    monkeypatch.setenv("MONITORING_RELAY_TOKEN", "t" * 32)
+    monkeypatch.setenv("MONITORING_RELAY_BIND", "127.0.0.1")
+    monkeypatch.setenv("MONITORING_RELAY_PORT", "0")
+    monkeypatch.setenv("MONITORING_RELAY_ALLOWED_IP", "127.0.0.1")
+    thread = Thread(target=relay.main, daemon=True)
+    thread.start()
+    while not started:
+        time.sleep(0.01)
+    server = started[0]
+    try:
+        with socket.create_connection(server.server_address):
+            time.sleep(0.1)
+            assert request(server, token="wrong") == 401
+        assert server.RequestHandlerClass.timeout == 15
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_two_requests_at_once_send_one_message(tmp_path):
+    sent = []
+
+    def slow_send(body):
+        time.sleep(0.2)
+        sent.append(body)
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        relay.make_handler(
+            "test-secret", "127.0.0.1", send=slow_send, state_path=tmp_path / "state"
+        ),
+    )
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        requests = [Thread(target=request, args=(server,)) for _ in range(2)]
+        for item in requests:
+            item.start()
+        for item in requests:
+            item.join()
+        assert len(sent) == 1
     finally:
         server.shutdown()
         thread.join()
