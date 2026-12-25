@@ -72,6 +72,7 @@ def _make_poliswag():
     poliswag.quest_scanning_message = None
     poliswag.utility.log_to_file = MagicMock()
     poliswag.utility.get_new_pokemongo_version = AsyncMock(return_value=None)
+    poliswag.utility.save_pokemongo_version = AsyncMock()
     poliswag.utility.find_quest_scanning_message = AsyncMock(return_value=None)
     poliswag.utility.read_new_error_entries = MagicMock(return_value=[])
     poliswag.MOD_CHANNEL = MagicMock()
@@ -672,6 +673,26 @@ class TestCheckVersionUpdate:
         # The owner gets the lead time before the Play Store updates the phone.
         text = owner.await_args.args[1]
         assert "0.0.1" in text and "0.433.1" in text and "PoliSnatch" in text
+        cog.poliswag.utility.save_pokemongo_version.assert_awaited_once_with("0.0.1")
+
+    async def test_a_refused_announcement_is_sent_again(self, cog, mocker):
+        owner = mocker.patch(
+            "cogs.scheduled.notify_owner", new=AsyncMock(return_value=True)
+        )
+        cog.poliswag.utility.get_new_pokemongo_version = AsyncMock(return_value="0.0.1")
+        send = cog.poliswag.CONVIVIO_CHANNEL.send = AsyncMock(
+            side_effect=[RuntimeError("Discord 503"), None]
+        )
+        save = cog.poliswag.utility.save_pokemongo_version
+        save.side_effect = [RuntimeError("database"), None]
+        with pytest.raises(RuntimeError, match="Discord 503"):
+            await cog._check_version_update()
+        save.assert_not_awaited()
+        with pytest.raises(RuntimeError, match="database"):
+            await cog._check_version_update()
+        await cog._check_version_update()
+        assert send.await_count == save.await_count == 2
+        owner.assert_awaited_once()
 
 
 class TestCheckPolisnatchUpdate:

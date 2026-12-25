@@ -207,6 +207,9 @@ class Scheduled(commands.Cog):
         self._digest_state = StateFile("error-digest")
         self._last_lure_status_count = None
         self._last_tracking_alert_at = None
+        # A retry (Discord or the database refused) repeats only what failed.
+        self._owner_told_version = None
+        self._posted_version = None
         # False until the first successful write to poliswag.pokemon_name.
         # The masterfile is loaded before this cog exists, so without the
         # flag the table would stay empty until the next 24h reload.
@@ -549,12 +552,14 @@ class Scheduled(commands.Cog):
 
     async def _check_version_update(self):
         new_version = await self.poliswag.utility.get_new_pokemongo_version()
-        if new_version is not None:
+        if new_version is None:
+            return
+        if new_version != self._owner_told_version:
             # The phone keeps scanning on its build until the Play Store
             # updates it (2026-11-02 → 2026-11-09 for 0.435.1): the owner
             # gets the lead time to publish a PoliSnatch release first.
             working = self.poliswag.device_manager.working_game_version()
-            await notify_owner(
+            if await notify_owner(
                 self.poliswag,
                 f"A Niantic passou a exigir o Pokémon GO **{new_version}**. "
                 f"O scanner funciona com {working or 'a versão atual'}. Quando a "
@@ -562,13 +567,19 @@ class Scheduled(commands.Cog):
                 "mapear com uma release para esta versão: publica-a antes disso.",
                 title="🟠 Nova versão obrigatória do Pokémon GO",
                 tag="force-update",
-            )
+            ):
+                self._owner_told_version = new_version
+        if new_version != self._posted_version:
+            # Saved only after the post: one that Discord refuses raises here
+            # and is tried again on the next check.
             await self.poliswag.CONVIVIO_CHANNEL.send(
                 embed=build_embed(
                     "PAAAAAAAAAUUUUUUUUUU!!! FORCE UPDATE!",
                     f"Nova versão: {new_version}",
                 )
             )
+            self._posted_version = new_version
+        await self.poliswag.utility.save_pokemongo_version(new_version)
 
     async def _check_polisnatch_update(self):
         url = Config.POLISNATCH_STATUS_URL

@@ -190,6 +190,21 @@ class TestTick:
         assert notify.await_args.kwargs["tag"] == "account_guard"
         guard._read_new_lines.assert_called_once_with(int(at(0)), at(10))
 
+    async def test_a_trip_discord_refused_is_sent_again(self, monkeypatch):
+        monkeypatch.setattr(ag.Config, "IS_PRODUCTION", True)
+        notify = AsyncMock(side_effect=[False, True])
+        monkeypatch.setattr(ag, "notify_owner", notify)
+        monkeypatch.setattr(ag.time, "time", lambda: at(10))
+        guard = AccountGuard(poliswag=MagicMock())
+        guard._started = guard._cursor = int(at(0))
+        guard.check_pool = AsyncMock()
+        guard._read_new_lines = MagicMock(
+            return_value={"dragonite": [problem_line(s) for s in (5, 6, 7)]}
+        )
+        for _ in range(3):
+            await guard.tick()
+        assert notify.await_count == 2
+
 
 class TestReadNewLines:
     @pytest.mark.parametrize("window, tail", [(60, ag.TAIL_LINES), (900, "all")])
@@ -252,6 +267,14 @@ class TestCheckPool:
         assert notify.await_args.kwargs["tag"] == "account_guard"
         await guard.check_pool(at(60))
         notify.assert_awaited_once()
+
+    async def test_a_dm_discord_refused_is_sent_again(self, monkeypatch):
+        notify = AsyncMock(side_effect=[False, True])
+        monkeypatch.setattr(ag, "notify_owner", notify)
+        guard = self._guard({"ready": 12, "in_use": 87, "cooldown": 200, "disabled": 0})
+        for minute in range(3):
+            await guard.check_pool(at(60 * minute))
+        assert notify.await_count == 2
 
     async def test_unreachable_dragonite_is_not_an_empty_pool(self, monkeypatch):
         notify = AsyncMock(return_value=True)

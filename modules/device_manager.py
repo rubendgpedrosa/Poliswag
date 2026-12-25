@@ -314,10 +314,11 @@ class DeviceManager(LoggingMixin):
         if device_alive:
             # Only if mods were told it was offline: close that thread.
             if self._last_notification_time and self._offline_since is not None:
-                await self._notify(
+                if not await self._notify(
                     f"🟢 Telemóvel do scanner de volta online após "
                     f"**{int((now - self._offline_since) // 60)} min** offline."
-                )
+                ):
+                    return False  # try again next pass
             self._offline_since = None
             self._last_notification_time = 0
             return False
@@ -339,12 +340,12 @@ class DeviceManager(LoggingMixin):
         ):
             return False
 
-        self._last_notification_time = now
         self._log("Device offline — no auto-reboot, alerting for manual action", "INFO")
-        await self._notify(
+        if await self._notify(
             f"⚠️ Telemóvel do scanner offline há "
             f"**{int(offline_duration // 60)} min** — precisa de intervenção manual."
-        )
+        ):
+            self._last_notification_time = now
         return True
 
     async def wifi_link_ok(self) -> bool | None:
@@ -415,20 +416,19 @@ class DeviceManager(LoggingMixin):
         healed = await self._heal_wifi()
         self._wifi_dead_streak = 0
         if not self._wifi_heal_announced:
-            self._wifi_heal_announced = True
-            self._wifi_card_open = not healed
-            await self._announce_wifi_heal(healed)
+            self._wifi_heal_announced = await self._announce_wifi_heal(healed)
+            self._wifi_card_open = self._wifi_heal_announced and not healed
 
-    async def _announce_wifi_heal(self, healed: bool) -> None:
+    async def _announce_wifi_heal(self, healed: bool) -> bool:
         state = "recuperado" if healed else "ainda em baixo"
-        await self._notify(
+        return await self._notify(
             "📶 Wi-Fi do telemóvel do scanner morto — reiniciei o rádio Wi-Fi; "
             f"link {state}.",
             up=healed,
         )
 
-    async def _notify(self, message: str, *, up: bool | None = None) -> None:
-        """Post `message` as an embed in the mod channel if it's available.
+    async def _notify(self, message: str, *, up: bool | None = None) -> bool:
+        """Post `message` as an embed in the mod channel; True once it is there.
         `up` True closes the scanner card's incident; None: a 🟢 message does."""
         try:
             channel = self.poliswag.MOD_CHANNEL
@@ -439,5 +439,7 @@ class DeviceManager(LoggingMixin):
                     status_embed("Telemóvel do scanner", message),
                     up=message.startswith("🟢") if up is None else up,
                 )
+                return True
         except Exception as e:
             self._log(f"Failed to send device notification: {e}")
+        return False

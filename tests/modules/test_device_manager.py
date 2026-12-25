@@ -301,12 +301,28 @@ class TestAlertIfOffline:
         device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
             return_value=None
         )
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
 
         assert await device_manager.alert_if_offline() is False
 
         device_manager._notify.assert_not_awaited()
         assert device_manager._offline_since == offline_since
+
+    async def test_an_alert_discord_refused_is_sent_again(self, device_manager, mocker):
+        self._prime(device_manager, mocker, now=10_000, offline_since=10_000 - 960)
+        device_manager._notify = AsyncMock(side_effect=[False, True])
+        for _ in range(3):
+            await device_manager.alert_if_offline()
+        assert device_manager._notify.await_count == 2
+
+        # The same for the notice that the phone is back.
+        device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
+            return_value=True
+        )
+        device_manager._notify = AsyncMock(side_effect=[False, True])
+        for _ in range(3):
+            await device_manager.alert_if_offline()
+        assert device_manager._notify.await_count == 2
 
     async def test_device_back_online_resets_tracking(self, device_manager, mocker):
         self._prime(device_manager, mocker, now=10_000, offline_since=9_000)
@@ -326,7 +342,7 @@ class TestAlertIfOffline:
         device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
             return_value=True
         )
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
 
         await device_manager.alert_if_offline()
 
@@ -340,7 +356,7 @@ class TestAlertIfOffline:
         device_manager.poliswag.account_monitor.is_device_connected = AsyncMock(
             return_value=True
         )
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
 
         await device_manager.alert_if_offline()
 
@@ -461,7 +477,7 @@ class TestEnsureWifi:
         mocker.patch.object(
             device_manager, "wifi_link_ok", new=AsyncMock(return_value=link)
         )
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
         device_manager._heal_wifi = AsyncMock(return_value=True)
 
     async def test_no_adb_device_does_nothing(self, device_manager, mocker):
@@ -613,7 +629,7 @@ class TestOfflineEpisodeSurvivesARestart:
             return_value=connected
         )
         device_manager.poliswag.MOD_CHANNEL = None
-        device_manager._notify = AsyncMock()
+        device_manager._notify = AsyncMock(return_value=True)
         mocker.patch("modules.device_manager.time.time", return_value=now)
         return device_manager
 

@@ -368,7 +368,7 @@ class TestSessionGuard:
     )
     async def test_fresh_counts_fail_closed(self, mocker, accounts, devices, allowed):
         recovery = StackRecovery(MagicMock())
-        recovery._notify = AsyncMock()
+        recovery._notify = AsyncMock(return_value=True)
         fetch = mocker.patch(
             "modules.stack_recovery.fetch_data",
             new=AsyncMock(side_effect=[accounts, devices]),
@@ -507,7 +507,7 @@ class TestNotify:
 @pytest.mark.usefixtures("no_compose")
 class TestRecoveredAnnouncement:
     async def test_back_after_a_rung_tells_the_mods(self, stack_recovery, mocker):
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         _phone(stack_recovery, "broken")
         await _tick(stack_recovery, mocker, 1_000, NO_WORKERS)
         await _tick(stack_recovery, mocker, 1_000 + 300, NO_WORKERS)
@@ -522,7 +522,7 @@ class TestRecoveredAnnouncement:
     async def test_back_after_a_waiting_notice_tells_the_mods(
         self, stack_recovery, mocker
     ):
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         await _tick(stack_recovery, mocker, 1_000, NO_DATA)
         await _tick(stack_recovery, mocker, 1_000 + 300, NO_DATA)
 
@@ -531,7 +531,7 @@ class TestRecoveredAnnouncement:
         assert stack_recovery._notify.await_args.args[0] == "🟢 Mapa de volta"
 
     async def test_back_before_any_post_stays_quiet(self, stack_recovery, mocker):
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         await _tick(stack_recovery, mocker, 1_000, NO_WORKERS)
         await _tick(stack_recovery, mocker, 1_000 + 120, SCANNING)
         stack_recovery._notify.assert_not_awaited()
@@ -542,7 +542,7 @@ class TestWording:
     """Mods read the state (down, why, for how long, what's next)."""
 
     async def test_phone_rung(self, stack_recovery, mocker):
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         _phone(stack_recovery, "broken")
         await _tick(stack_recovery, mocker, 1_000, NO_WORKERS)
         await _tick(stack_recovery, mocker, 1_000 + 300, NO_WORKERS)
@@ -554,7 +554,7 @@ class TestWording:
         assert color == discord.Color.orange()
 
     async def test_failed_last_rung_asks_for_a_human(self, stack_recovery, mocker):
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         stack_recovery.poliswag.device_manager.restart_scanner_apps = AsyncMock(
             return_value=False
         )
@@ -567,7 +567,7 @@ class TestWording:
         assert color == discord.Color.red()
 
     async def test_no_data_says_once_that_it_waits(self, stack_recovery, mocker):
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         for t in (0, 300, 360, 900):
             await _tick(stack_recovery, mocker, 1_000 + t, NO_DATA)
 
@@ -576,8 +576,19 @@ class TestWording:
         assert title == "🟠 Mapa sem dados há 5 min"
         assert "Reiniciar não resolve" in description
 
+    async def test_a_refused_waiting_notice_is_sent_again(self, stack_recovery, mocker):
+        channel = MagicMock()
+        stack_recovery.poliswag.MOD_CHANNEL = channel
+        post = mocker.patch(
+            "modules.stack_recovery.post_scanner_status",
+            new=AsyncMock(side_effect=[RuntimeError("Discord 503"), None]),
+        )
+        for t in (0, 300, 360, 420):
+            await _tick(stack_recovery, mocker, 1_000 + t, NO_DATA)
+        assert post.await_count == 2
+
     async def test_unreachable_phone_asks_for_a_human(self, stack_recovery, mocker):
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         _phone(stack_recovery, "unreachable")
         await _tick(stack_recovery, mocker, 1_000, NO_WORKERS)
         await _tick(stack_recovery, mocker, 1_000 + 300, NO_WORKERS)
@@ -598,7 +609,7 @@ class TestGameUpdated:
         owner = mocker.patch(
             "modules.stack_recovery.notify_owner", new=AsyncMock(return_value=True)
         )
-        stack_recovery._notify = AsyncMock()
+        stack_recovery._notify = AsyncMock(return_value=True)
         for minute in range(0, 30):
             await _tick(stack_recovery, mocker, 1000 + 60 * minute, NO_WORKERS)
         owner.assert_awaited_once()
@@ -607,12 +618,31 @@ class TestGameUpdated:
         stack_recovery.recreate_services.assert_not_called()
 
     @pytest.mark.usefixtures("no_compose")
+    async def test_only_what_discord_refused_is_sent_again(
+        self, stack_recovery, mocker
+    ):
+        stack_recovery.poliswag.device_manager.phone_health = AsyncMock(
+            return_value=("game_updated", "Pokémon GO 0.435.1 instalado")
+        )
+        owner = mocker.patch(
+            "modules.stack_recovery.notify_owner",
+            new=AsyncMock(side_effect=[False, True]),
+        )
+        stack_recovery._notify = AsyncMock(side_effect=[True])
+        for minute in range(4):
+            await _tick(stack_recovery, mocker, 1000 + 60 * minute, NO_WORKERS)
+        assert owner.await_count == 2
+        stack_recovery._notify.assert_awaited_once()
+
+    @pytest.mark.usefixtures("no_compose")
     async def test_the_mods_hear_the_map_is_back(self, stack_recovery, mocker):
         stack_recovery.poliswag.device_manager.phone_health = AsyncMock(
             return_value=("game_updated", "Pokémon GO 0.435.1 instalado")
         )
-        mocker.patch("modules.stack_recovery.notify_owner", new=AsyncMock())
-        stack_recovery._notify = AsyncMock()
+        mocker.patch(
+            "modules.stack_recovery.notify_owner", new=AsyncMock(return_value=True)
+        )
+        stack_recovery._notify = AsyncMock(return_value=True)
         await _tick(stack_recovery, mocker, 1000, NO_WORKERS)
         await _tick(stack_recovery, mocker, 1060, (False, 32))
         assert stack_recovery._notify.await_args.args[0] == "🟢 Mapa de volta"
@@ -635,7 +665,7 @@ async def test_phone_rung_is_not_blocked_by_accounts_without_workers(mocker):
         "modules.stack_recovery.fetch_data",
         new=AsyncMock(side_effect=lambda key, **_: data[key]),
     )
-    recovery._notify = AsyncMock()
+    recovery._notify = AsyncMock(return_value=True)
     assert await recovery._sessions_allow_reset(phone_only=True) is True
     assert await recovery._sessions_allow_reset() is False
 
@@ -699,19 +729,24 @@ class TestEpisodeSurvivesARestart:
         first.poliswag.device_manager.phone_health = AsyncMock(
             return_value=("game_updated", "Pokémon GO 0.437.0 instalado")
         )
-        first._announce_game_update = AsyncMock()
+        owner = mocker.patch(
+            "modules.stack_recovery.notify_owner", new=AsyncMock(return_value=True)
+        )
+        first._notify = AsyncMock(return_value=True)
         _at(mocker, 1000)
         await first.observe(True, 0)
-        first._announce_game_update.assert_awaited_once()
+        first._notify.assert_awaited_once()
+        owner.assert_awaited_once()
 
         _at(mocker, 1060)
         second = self._new(mocker)
         second.poliswag.device_manager.phone_health = AsyncMock(
             return_value=("game_updated", "Pokémon GO 0.437.0 instalado")
         )
-        second._announce_game_update = AsyncMock()
+        second._notify = AsyncMock(return_value=True)
         await second.observe(True, 0)
-        second._announce_game_update.assert_not_awaited()
+        second._notify.assert_not_awaited()
+        owner.assert_awaited_once()
 
     async def test_an_episode_nobody_saw_for_half_an_hour_starts_afresh(self, mocker):
         first = self._new(mocker)
