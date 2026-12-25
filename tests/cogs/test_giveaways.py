@@ -221,6 +221,16 @@ async def test_campfire_names_join_the_pool_once():
     assert duplicates == ["Ricmat", "Alfa"]
 
 
+async def test_who_registered_cannot_win_through_campfire():
+    row = _row(campfire_names=json.dumps(["Mod Zé", "Nuno"]))
+    cog, _, message, _ = _cog([])
+    message.guild.get_member.side_effect = lambda uid: (
+        _user(99, name="modzé") if uid == 99 else None
+    )
+    _, pool, _, _ = await cog.entries(row)
+    assert pool == ["Nuno"]
+
+
 async def test_draw_only_posts_a_review_in_moderation():
     cog, bot, message, mod_channel = _cog([_user(7)])
     assert await cog.start_review(_row()) == [7]

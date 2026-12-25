@@ -175,7 +175,9 @@ class Giveaways(commands.Cog):
         for user_id in {int(row["created_by"]), message.author.id}:
             for name in trainers.get(user_id, []):
                 blocked.add(giveaways.name_key(name))
-        for name in _names_of(message.author):
+        guild = message.guild
+        registrar = guild and guild.get_member(int(row["created_by"]))
+        for name in _names_of(message.author) + _names_of(registrar):
             blocked.add(giveaways.name_key(name))
         pool, duplicates = giveaways.pool(
             ids,
