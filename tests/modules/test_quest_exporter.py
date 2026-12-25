@@ -81,6 +81,7 @@ class TestCategorize:
             ("Hatch an egg", "catching"),
             # default
             ("Take a snapshot", "others"),
+            ("Spin 3 PokéStops or Gyms", "others"),
             ("Power up a Pokémon", "others"),
         ],
     )

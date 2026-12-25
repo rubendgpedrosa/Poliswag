@@ -323,6 +323,8 @@ class QuestExporter:
         t = title.lower()
         if re.search(r"throw|curve", t):
             return "throwing"
+        if re.search(r"\bspin\b", t):
+            return "others"  # "Spin 3 PokéStops or Gyms" is not a battle
         if re.search(r"battle|raid|gym|defeat|team go rocket|go battle league", t):
             return "battling"
         if re.search(r"buddy|earn.*heart|give.*treat|walk.*km", t):
