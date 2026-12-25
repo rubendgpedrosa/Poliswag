@@ -10,6 +10,7 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 from PIL import Image
 
 from modules.mega_exporter import MegaExporter, _fetch_webp, _key_to_pokeapi_slugs
@@ -37,6 +38,14 @@ class TestKeyToPokeapiSlugs:
             "charizard-mega",
             "charizard",
             "6",
+        ]
+
+    def test_mega_z_suffix(self):
+        assert _key_to_pokeapi_slugs("mega-lucario-z", 448) == [
+            "lucario-mega-z",
+            "lucario-mega",
+            "lucario",
+            "448",
         ]
 
     def test_plain_mega(self):
@@ -131,6 +140,21 @@ class TestFetchWebp:
         assert dest.with_suffix(".skip").exists()
         assert not dest.exists()
 
+    @pytest.mark.parametrize("down", ["timeout", "status"])
+    def test_an_outage_is_tried_again(self, tmp_path, mocker, down):
+        dest = tmp_path / "mega-venusaur.webp"
+        unavailable = requests.Response()
+        unavailable.status_code = 503
+        mocker.patch(
+            "modules.mega_exporter.requests.get",
+            side_effect=(
+                requests.Timeout("slow") if down == "timeout" else [unavailable]
+            ),
+        )
+        assert _fetch_webp("mega-venusaur", 3, dest) is False
+        # Neither "no picture exists" nor the ordinary Venusaur's picture.
+        assert list(tmp_path.iterdir()) == []
+
 
 def _masterfile(pokemon):
     return {"pokemon": pokemon}
@@ -152,6 +176,17 @@ class TestExport:
     def test_masterfile_missing_pokemon_key_returns_false(self, exporter):
         exporter.poliswag.quest_search.masterfile_data = {}
         assert exporter.export() is False
+
+    def test_a_failed_write_keeps_the_last_file(self, exporter, mocker):
+        exporter.output_path.write_text("[1]")
+        exporter.poliswag.quest_search.masterfile_data = _masterfile({})
+        exporter.poliswag.quest_search.masterfile_data["pokemon"]["1"] = {}
+        mocker.patch(
+            "modules.quest_exporter.json.dump", side_effect=OSError("disk full")
+        )
+        with pytest.raises(OSError):
+            exporter.export()
+        assert exporter.output_path.read_text() == "[1]"
 
     def test_pokemon_without_temp_evolutions_skipped(self, exporter):
         exporter.poliswag.quest_search.masterfile_data = _masterfile(
