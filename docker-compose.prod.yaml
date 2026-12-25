@@ -5,6 +5,9 @@ services:
     container_name: poliswag
     restart: unless-stopped
     init: true
+    # discord.py closes in order on SIGINT; Docker's default, SIGTERM, ends
+    # the bot between a post and the marker that says it was posted.
+    stop_signal: SIGINT
     # Bounds a leak so it can't OOM the shared host and take the scanner
     # stack/DB down with it. Current steady-state usage is well under 100MiB;
     # this leaves headroom for wkhtmltopdf renders spawned by imgkit.
