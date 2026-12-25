@@ -6,7 +6,7 @@ Full command table. The core `docs/context.md` keeps only the auth summary.
 |-----|----------|------|
 | `quests.py` | `!quest <area> <search>` (active registry areas), legacy `!questleiria` / `!questmarinha`, `!scan`, `!exportquests` | `!scan`+`!exportquests` admin-only |
 | `tracker.py` | `!track`, `!untrack`, `!tracklist`, `!untrackall`, `!tracked` | admin-only (`cog_check`) |
-| `event.py` | `!eventtypes`, `!exclude`, `!include`, `!excludedlist`, `!excludeclear` | admin-only |
+| `event.py` | `!eventtypes`, `!exclude`, `!include`, `!excludedlist`, `!excludeclear` | admin-only. `!include` and `!excludeclear` mark the events that ended while excluded as told, so they are never posted later |
 | `accounts.py` | `!accounts` | `MY_ID` only (`cog_check`) |
 | `moderation.py` | Listeners: `on_interaction` (role buttons), `on_message_delete`, trap channel (see `moderation.md`) | — |
 | `scheduled.py` | `!weeklydigest`, `!testevent HH:MM`, `!ticks` (every scheduler step: last duration, age, failures); four one-minute loops, health / alerts / display / chores, 22 steps in all (list and rules in `conventions.md` → Scheduler; the daily "erro(s) novo(s)" digest is DMed to `MY_ID` since 2026-09-26) | admin-only |
