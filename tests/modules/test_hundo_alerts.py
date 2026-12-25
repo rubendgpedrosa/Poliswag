@@ -250,7 +250,7 @@ def test_first_switch_on_names_the_zones_and_what_comes(setting, geofences, zone
         "Quando aparecer um 100IV que te falta na Pokédex, avisamos-te aqui.",
         "Faltam-te 1\u00a0499 na Pokédex de 100IV.",
         "-# Para mudar as zonas ou desligar: "
-        "pogoleiria.pt/pokedex → Perfil e outras opções.",
+        "pogoleiria.pt/pokedex → Perfil e definições.",
     ]
 
 
@@ -289,7 +289,7 @@ def test_zone_change_says_what_changed(before, after, headline, zones):
         headline,
         zones,
         "-# Para mudar as zonas ou desligar: "
-        "pogoleiria.pt/pokedex → Perfil e outras opções.",
+        "pogoleiria.pt/pokedex → Perfil e definições.",
     ]
 
 
@@ -299,7 +299,7 @@ def test_off_confirmation_does_not_depend_on_area(setting):
     assert confirmation_message(row).split("\n") == [
         "🔕 **Alertas de 100IV desligados.**",
         "Já não vais receber aqui os 100IV que te faltam.",
-        "-# Para voltar a ligar: pogoleiria.pt/pokedex → Perfil e outras opções.",
+        "-# Para voltar a ligar: pogoleiria.pt/pokedex → Perfil e definições.",
     ]
 
 

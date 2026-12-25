@@ -55,7 +55,7 @@ _RULE_DEFAULTS = {
 }
 
 # Where the switch lives on the site, named as the site names it.
-SETTINGS_WHERE = "pogoleiria.pt/pokedex → Perfil e outras opções"
+SETTINGS_WHERE = "pogoleiria.pt/pokedex → Perfil e definições"
 
 
 # Site key, Poracle geofence, and display name, in display order, from the

@@ -39,7 +39,7 @@ class TestMessage:
         assert "Tem para ti: Pikachu · Shiny" in text
         assert "Quer de ti: Eevee · Shiny" in text
         assert "/jogador/1?o=pokedex-dm>" in text
-        assert "Perfil e outras opções" in text
+        assert "Perfil e definições" in text
 
     def test_several_trainers_are_named_and_capped(self):
         holders = [(str(i), f"T{i}", [give(holder_id=i)], []) for i in range(7)]

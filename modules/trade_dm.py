@@ -123,10 +123,10 @@ def message(holders):
         parts.append("\n".join(block))
     if len(holders) > len(shown):
         parts.append(
-            f"E mais {len(holders) - len(shown)}: <{base}/procurar?filtro=mutuais&{ORIGIN_TAG}>"
+            f"E mais {len(holders) - len(shown)}: <{base}/procurar?{ORIGIN_TAG}>"
         )
     parts.append(
-        "-# Para não receberes estas mensagens: Pokédex › Perfil e outras opções."
+        "-# Para não receberes estas mensagens: Pokédex › Perfil e definições."
     )
     return "\n\n".join(parts)
 

@@ -6,7 +6,7 @@ Spec/plan: `/root/docs-archive/Poliswag/superpowers/{specs,plans}/2026-09-24-pok
 | Piece | Where |
 |---|---|
 | Settings | `pogoleiria.trade_player`: `hundo_dms`, `hundo_areas` SET(leiria,marinha,batalha,portodemos,moita), `hundo_settings_revision`/`_at` (site writes), `hundo_confirmed_revision`/`_at`, `hundo_dm_refused_revision`/`_at` (Poliswag writes). Migration 014 = site `db/008`. |
-| Site switch | Pokédex → Perfil e outras opções (`apps/pokedex/components/hundo-settings.tsx`), only for ids in the site's `HUNDO_DM_TESTERS` until release. |
+| Site switch | Pokédex → Perfil e definições (`apps/landing/components/pokedex/hundo-settings.tsx`), only for ids in the site's `HUNDO_DM_TESTERS` until release. |
 | Rules | `poracle.monsters` rows with `template = 'pokedex-100iv'`, 100/100 IV, one per missing tile, `override_areas` from the setting, in the human's `current_profile_no`. Nothing else in Poracle is touched. |
 | DM look | DTS entry `pokedex-100iv` in `/root/unonwhash/poracleng/config/dts.json`. Footer points at pogoleiria.pt/pokedex. |
 
