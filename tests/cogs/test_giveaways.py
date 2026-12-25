@@ -5,6 +5,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 
 from cogs import giveaways as cog_module
@@ -143,7 +144,7 @@ def _row(**extra):
     return row
 
 
-def _cog(users, row=None, author_bot=False, changed=1, trainers=()):
+def _cog(users, row=None, author_bot=False, changed=1, trainers=(), burst=()):
     bot = MagicMock()
     bot.utility.log_to_file = MagicMock()
     bot.ADMIN_USERS_IDS = [str(MOD)]
@@ -159,7 +160,12 @@ def _cog(users, row=None, author_bot=False, changed=1, trainers=()):
     bot.db.get_data_from_database = AsyncMock(side_effect=select)
     reaction = MagicMock()
     reaction.emoji = EMOJI
-    reaction.users = MagicMock(side_effect=lambda limit=None: _Users(users))
+    # As Discord answers: one kind of reaction per request, normal by default.
+    reaction.users = MagicMock(
+        side_effect=lambda limit=None, type=None: _Users(
+            burst if type is discord.ReactionType.burst else users
+        )
+    )
     other = MagicMock()
     other.emoji = "👍"
     message = MagicMock()
@@ -196,6 +202,12 @@ async def test_participants_skip_bots_the_creator_and_leavers():
     _, ids, names = await cog.participants(_row())
     assert ids == [1, 3]
     assert set(names) == {1, 3}
+
+
+async def test_a_super_reaction_enters_once():
+    cog, _, _, _ = _cog([_user(1), _user(2)], burst=[_user(2), _user(3)])
+    _, ids, _ = await cog.participants(_row())
+    assert ids == [1, 2, 3]
 
 
 async def test_campfire_names_join_the_pool_once():

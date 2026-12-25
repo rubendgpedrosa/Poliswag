@@ -142,17 +142,19 @@ class Giveaways(commands.Cog):
         guild = message.guild
         excluded = {int(row["created_by"]), message.author.id}
         ids, names = [], {}
-        async for user in reaction.users(limit=None):
-            if user.bot or user.id in excluded or user.id in names:
-                continue
-            if (
-                guild is not None
-                and guild.chunked
-                and guild.get_member(user.id) is None
-            ):
-                continue
-            ids.append(user.id)
-            names[user.id] = _names_of(user)
+        # Sem `type`, o Discord só devolve as reações normais, não as super.
+        for kind in (discord.ReactionType.normal, discord.ReactionType.burst):
+            async for user in reaction.users(limit=None, type=kind):
+                if user.bot or user.id in excluded or user.id in names:
+                    continue
+                if (
+                    guild is not None
+                    and guild.chunked
+                    and guild.get_member(user.id) is None
+                ):
+                    continue
+                ids.append(user.id)
+                names[user.id] = _names_of(user)
         return message, ids, names
 
     async def entries(self, row, message=None):
