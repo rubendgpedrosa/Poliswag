@@ -21,8 +21,7 @@ state/
 .claude/
 
 # Env / secrets
-.env
-.env.example
+.env*
 
 # Docs / config not needed at runtime
 README.md
