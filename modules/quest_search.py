@@ -378,19 +378,21 @@ class QuestSearch:
             quest_title, quest_target_str
         )
 
-        stop_key = (
-            quest.get("name"),
-            quest.get("lat"),
-            quest.get("lon"),
-            quest.get("quest_slug"),
-        )
+        def stop_key(stop):
+            return (
+                stop.get("name"),
+                stop.get("lat"),
+                stop.get("lon"),
+                stop.get("quest_slug"),
+                stop.get(
+                    "alternative_quest_reward_amount", stop.get("quest_reward_amount")
+                ),
+            )
+
         for found_quest in found_quests:
             if found_quest["quest_title"] == quest_title_translated:
-                existing = {
-                    (s.get("name"), s.get("lat"), s.get("lon"), s.get("quest_slug"))
-                    for s in found_quest["quests"]
-                }
-                if stop_key not in existing:
+                existing = {stop_key(stop) for stop in found_quest["quests"]}
+                if stop_key(quest) not in existing:
                     found_quest["quests"].append(quest)
                 return
         found_quests.append({"quest_title": quest_title_translated, "quests": [quest]})
@@ -531,16 +533,18 @@ class QuestSearch:
         return ""
 
     def group_pokestops_by_reward(self, found_quests):
+        """Stops that show the same message: keyed by (picture, title, amount)."""
         reward_groups = {}
         for quest_group in found_quests:
             quest_title = quest_group["quest_title"]
             for pokestop in quest_group["quests"]:
                 if "quest_slug" not in pokestop:
                     continue
-                reward_slug = pokestop["quest_slug"]
-                if reward_slug not in reward_groups:
-                    reward_groups[reward_slug] = {"title": quest_title, "pokestops": []}
-                reward_groups[reward_slug]["pokestops"].append(pokestop)
+                amount = _quest_fields(pokestop)["reward_amount"] or ""
+                key = (pokestop["quest_slug"], quest_title, amount)
+                if key not in reward_groups:
+                    reward_groups[key] = {"title": quest_title, "pokestops": []}
+                reward_groups[key]["pokestops"].append(pokestop)
 
         for group_data in reward_groups.values():
             pokestops = group_data["pokestops"]

@@ -97,7 +97,7 @@ async def build_excluded_list_embed(
 async def build_tracked_summary_embeds(
     channel, reward_groups, footer_text, ui_icons_url
 ):
-    for reward_slug, group_data in reward_groups.items():
+    for (reward_slug, _title, _amount), group_data in reward_groups.items():
         count = len(group_data["pokestops"])
         embed = discord.Embed(color=Config.EMBED_COLOR)
         embed.description = f"**{count} quest de {group_data['title']}**"
