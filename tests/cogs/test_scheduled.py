@@ -1063,6 +1063,8 @@ class TestCheckWorkers:
         cog.poliswag.device_manager.alert_if_offline = AsyncMock()
         cog.poliswag.device_manager.ensure_wifi = AsyncMock()
         await cog._check_workers()
+        cog.poliswag.account_monitor.start_pass.assert_called_once_with()
+        cog.poliswag.device_manager.start_pass.assert_called_once_with()
         cog.poliswag.scanner_status.rename_voice_channels.assert_awaited_once_with(
             workers_status
         )

@@ -77,6 +77,22 @@ class TestRun:
         # the command still runs after the re-handshake
         device_manager._adb.assert_any_call("-s", "1.2.3.4:5555", "reboot", timeout=15)
 
+    async def test_a_silent_phone_costs_a_pass_one_timeout(
+        self, device_manager, mocker
+    ):
+        mocker.patch.object(Config, "ADB_DEVICE", "1.2.3.4:5555")
+        device_manager._adb = AsyncMock(side_effect=RuntimeError("timeout"))
+        assert (await device_manager.phone_health())[0] == "unreachable"
+        waited = device_manager._adb.await_count
+
+        assert await device_manager.wifi_link_ok() is None
+        assert await device_manager.restart_scanner_apps() is False
+        assert device_manager._adb.await_count == waited
+
+        device_manager.start_pass()
+        assert await device_manager.wifi_link_ok() is None
+        assert device_manager._adb.await_count > waited
+
 
 class TestRecoverSession:
     async def test_issues_full_rehandshake(self, device_manager):

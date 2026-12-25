@@ -815,6 +815,9 @@ class Scheduled(commands.Cog):
         )
 
     async def _check_workers(self):
+        # One pass reads Rotom once, and stops asking a phone that is silent.
+        self.poliswag.account_monitor.start_pass()
+        self.poliswag.device_manager.start_pass()
         workers_status = await self.poliswag.scanner_status.get_workers_with_issues()
         await self.poliswag.scanner_status.rename_voice_channels(workers_status)
         await self.poliswag.device_manager.alert_if_offline()

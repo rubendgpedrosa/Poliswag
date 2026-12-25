@@ -52,6 +52,8 @@ class DeviceManager(LoggingMixin):
         self._last_notification_time: float = 0
         self._auto_reboot_setting = CachedBoolSetting(poliswag, "auto_reboot_enabled")
         self._version_read_at: float = 0
+        # True once ADB failed to answer in the health pass under way.
+        self._adb_silent = False
         self._wifi_dead_streak = 0
         self._wifi_heal_announced = False
         # The offline episode survives a restart, so the 15 minutes before
@@ -135,6 +137,10 @@ class DeviceManager(LoggingMixin):
             except RuntimeError as e:
                 self._log(f"ADB recovery step '{' '.join(cmd)}' failed: {e}")
 
+    def start_pass(self) -> None:
+        """A new health pass: ADB gets another chance (see run)."""
+        self._adb_silent = False
+
     async def run(self, *args, timeout: int = 15) -> tuple[str, str, int]:
         """Connect to the configured ADB device and run a command.
 
@@ -145,18 +151,29 @@ class DeviceManager(LoggingMixin):
         'offline' — the usual aftermath of the device flapping its connection),
         a one-shot re-handshake is attempted before running the command, so a
         recoverable session never blocks a command that depends on it.
+
+        After a command that timed out, the rest of the health pass gets an
+        error at once: each wait is up to 78 s, and the map check that
+        follows waits behind them.
         """
         device = Config.ADB_DEVICE
         if not device:
             raise RuntimeError("ADB_DEVICE não está configurado no .env")
 
-        # connect is idempotent — safe on every call
-        await self._adb("connect", device, timeout=10)
+        if self._adb_silent:
+            raise RuntimeError("Comando ADB expirou antes, nesta passagem")
 
-        if await self._device_state(device) != "device":
-            await self._recover_session(device)
+        try:
+            # connect is idempotent — safe on every call
+            await self._adb("connect", device, timeout=10)
 
-        return await self._adb("-s", device, *args, timeout=timeout)
+            if await self._device_state(device) != "device":
+                await self._recover_session(device)
+
+            return await self._adb("-s", device, *args, timeout=timeout)
+        except RuntimeError:
+            self._adb_silent = True
+            raise
 
     async def restart_scanner_apps(self) -> bool:
         """The phone rung for PoliSnatch: put the game in front, or start the
