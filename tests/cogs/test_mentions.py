@@ -707,6 +707,12 @@ async def test_referenced_channel_only_when_public(cog, monkeypatch):
     assert out is None or all(
         item["channel"] != "c11" and item["channel"] != "c555" for item in out
     )
+    # Its parent is public, so the permission check alone lets it pass.
+    thread = MagicMock(spec=discord.Thread, id=12)
+    thread.is_private.return_value = True
+    thread.permissions_for.return_value = public.permissions_for()
+    context.message.channel_mentions = [thread]
+    assert await cog.referenced_channels(context) is None
     context.message.channel_mentions = [public]
     out = await cog.referenced_channels(context)
     assert out == [

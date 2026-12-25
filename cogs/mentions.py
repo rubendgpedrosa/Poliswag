@@ -574,6 +574,9 @@ class Mentions(commands.Cog):
                 or not hasattr(channel, "history")
             ):
                 continue
+            # A private thread shows its parent's permissions, not its own.
+            if isinstance(channel, discord.Thread) and channel.is_private():
+                continue
             try:
                 everyone = channel.permissions_for(guild.default_role)
                 if not (everyone.view_channel and everyone.read_message_history):
