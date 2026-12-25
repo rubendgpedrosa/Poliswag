@@ -220,7 +220,8 @@ statistics, current samples, truncation and missing data.
 
 Each public run starts in a fresh temporary directory, uses a replacement
 mascot instruction file, ignores user configuration and project rules,
-disables shell execution, image reading, web search and multi-agent tools,
+disables shell execution, image reading and multi-agent tools (web search reads
+the cached index only),
 and uses a read-only sandbox and ephemeral session. The worker reconstructs the
 prompt as trusted instructions plus serialized untrusted member data; prompt
 injection cannot add tools, permissions or owner context. Generated text may contain numbers,
@@ -375,7 +376,7 @@ moderation or alert channels) under `LEARN_INSTRUCTIONS`, in the session
 `state/hermiswag-learning.json`; the first run reads the last 100 messages.
 `modules/hermiswag_learning.py` holds the prompt, that state file
 (`LearningState`), `batches` (prompts of at most 12 000 characters, 600 per
-message, oldest first; up to 200 new messages per channel per run) and
+message, oldest first; up to 2 000 new messages per channel per run) and
 `learnable` (never webhooks; in the conversation channels members only, so
 Poliswag's own replies are not learnt).
 

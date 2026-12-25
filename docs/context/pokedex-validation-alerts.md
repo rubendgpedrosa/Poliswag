@@ -1,8 +1,12 @@
 # Pokédex validation owner alerts
 
 The host `pokedex-validation-alert.timer` runs every minute. Its oneshot service
-executes `python -m scripts.pokedex_validation_alert` in the existing Poliswag
+executes `python -m scripts.pokedex_moderation_alert` in the existing Poliswag
 container, so deployment needs no bot restart. Unit sources live in `scripts/`.
+See `shiny-access-requests.md` for that notifier.
+
+The rest of this file describes the notifier that it replaced,
+`scripts/pokedex_validation_alert.py`. The unit file does not run it.
 
 Reads `Config.DB_POGOLEIRIA.trade_player` using precisely the website's pending
 shiny-access criteria: active member, shiny_access=0, non-null request timestamp.
