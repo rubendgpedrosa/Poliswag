@@ -51,11 +51,12 @@ class LearningState:
 
 def batches(channel_name, messages, limit=MAX_CHARS):
     """Prompts of at most `limit` characters: a header naming the channel,
-    then one "author: text" line per message, oldest first."""
+    then one "author: text" line per message, oldest first. Line breaks go,
+    so that a message cannot add a line in someone else's name."""
     header = f"Canal: #{channel_name}\n"
     out, current = [], header
     for author, text in messages:
-        line = f"{author}: {text[:600]}\n"
+        line = f"{author}: {' '.join(text.split())[:600]}\n"
         if len(current) + len(line) > limit and current != header:
             out.append(current)
             current = header

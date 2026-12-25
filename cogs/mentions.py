@@ -53,18 +53,33 @@ from modules.mention_rules import (
 )
 from modules.permissions import is_owner
 from modules.pokemon_sprites import LARGE_SPRITE_BASE, pokemon_sprite_url
-from modules.public_conversation import MentionLimiter, PublicConversation, safe_reply
+from modules.public_conversation import (
+    MentionLimiter,
+    PublicConversation,
+    normalized,
+    safe_reply,
+)
 from modules.public_dumps import PublicDumps, dump_request
 from modules.public_map_context import PublicMapContext
 
 _GREETING = "Olá! Estou aqui — diz-me o que precisas. 🐸"
 
 
+def _reserved(name):
+    """The owner's name and Poliswag's own: only their Discord IDs carry them."""
+    letters = re.sub(r"[\W_]", "", normalized(name))
+    return "faynn" in letters or "poliswag" in letters
+
+
 def speaker_name(user):
-    """Who said it, as the model should read it: the owner is always faynn."""
+    """Who said it, as the model should read it: the owner is always faynn,
+    and nobody else is, whatever their nickname says."""
     if Config.MY_ID and getattr(user, "id", None) == Config.MY_ID:
         return "faynn"
-    return getattr(user, "display_name", None) or getattr(user, "name", "") or "alguém"
+    for name in (getattr(user, "display_name", None), getattr(user, "name", None)):
+        if isinstance(name, str) and name and not _reserved(name):
+            return name
+    return "alguém"
 
 
 def named_mentions(text, message):
@@ -76,7 +91,7 @@ def named_mentions(text, message):
     names = {Config.MY_ID: "faynn"} if Config.MY_ID > 0 else {}
     for member in getattr(message, "mentions", None) or ():
         if member.id not in names and not member.bot:
-            name = getattr(member, "display_name", "") or ""
+            name = speaker_name(member)
             name = re.sub(r"[<>@`*_~|]", "", name).strip()[:32]
             if name:
                 names[member.id] = name
@@ -350,7 +365,9 @@ class Mentions(commands.Cog):
                     }
                 )
         lines = [
-            f"{speaker_name(m.author)}: {named_mentions(m.content or '', m).strip()}"
+            # One line for each message: a line break must not start another.
+            f"{speaker_name(m.author)}: "
+            + " ".join(named_mentions(m.content or "", m).split())
             for m in new
             if (m.content or "").strip()
         ]
@@ -459,7 +476,9 @@ class Mentions(commands.Cog):
                         continue
                     text = named_mentions(item.content or "", item).strip()
                     if text:
-                        lines.append((item.author.display_name, text))
+                        own = item.author.id == self.poliswag.user.id
+                        author = "Poliswag" if own else speaker_name(item.author)
+                        lines.append((author, text))
                 for prompt in batches(channel.name, lines):
                     answer = await self.hermiswag.ask(
                         "hermiswag:learning", LEARN_INSTRUCTIONS, prompt, timeout=180
