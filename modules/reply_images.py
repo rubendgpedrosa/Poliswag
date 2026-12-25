@@ -10,12 +10,13 @@ validated spec under "image", and Poliswag draws or looks it up itself.
 """
 
 import io
-import json
 import math
 import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+
+from modules.hermiswag_client import reply_object
 
 MAX_BARS = 25
 _BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -33,14 +34,7 @@ def parse_image(raw):
     """The validated image spec in a Hermiswag JSON reply, or None."""
     if not isinstance(raw, str) or len(raw) > 8192:
         return None
-    text = raw.strip()
-    if text.startswith("```"):
-        text = text.strip("`").removeprefix("json").strip()
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    spec = data.get("image") if isinstance(data, dict) else None
+    spec = (reply_object(raw) or {}).get("image")
     if not isinstance(spec, dict):
         return None
     kind = spec.get("type")

@@ -104,18 +104,34 @@ class HermiswagClient:
             pass
 
 
+def reply_object(raw):
+    """The first {"reply": "...", ...} in the text: the model sometimes writes a
+    sentence before it, or a real line break inside it."""
+    decoder = json.JSONDecoder(strict=False)
+    for brace in re.finditer(r"\{", raw):
+        try:
+            data, _ = decoder.raw_decode(raw, brace.start())
+        except ValueError:
+            continue
+        if isinstance(data, dict) and isinstance(data.get("reply"), str):
+            return data
+    return None
+
+
 def reply_text(raw):
     """{"reply": "..."} as the rules ask, or the plain answer if the model
     skipped the JSON; safe_reply screens it either way."""
     if not isinstance(raw, str) or len(raw) > 4096:
         return None
+    data = reply_object(raw)
+    if data is not None:
+        return data["reply"]
     text = raw.strip()
     if text.startswith("```"):
         text = text.strip("`").removeprefix("json").strip()
     try:
-        data = json.loads(text)
+        json.loads(text)
     except ValueError:
-        return text or None
-    if isinstance(data, dict) and isinstance(data.get("reply"), str):
-        return data["reply"]
+        # Broken JSON is not an answer; the caller has a fallback.
+        return None if re.search(r'\{\s*"reply"', text) else text or None
     return None

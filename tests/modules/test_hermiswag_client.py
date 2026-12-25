@@ -11,6 +11,11 @@ def test_reply_text_accepts_the_json_shape_or_plain_text():
     assert reply_text('{"reply": "Poli-poli!"}') == "Poli-poli!"
     assert reply_text('```json\n{"reply": "Olá"}\n```') == "Olá"
     assert reply_text("Só texto") == "Só texto"
+    assert reply_text('Aqui vai:\n{"reply": "Olá"}\nAté já!') == "Olá"
+    assert reply_text('Usa {isto}. {"reply": "Olá"}') == "Olá"
+    assert reply_text('{"reply": "Olá\nAté já"}') == "Olá\nAté já"
+    assert reply_text("Usa {isto}.") == "Usa {isto}."
+    assert reply_text('Aqui vai: {"reply": "Olá') is None
     assert reply_text('{"other": 1}') is None
     assert reply_text(None) is None
     assert reply_text("x" * 5000) is None
