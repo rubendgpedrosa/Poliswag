@@ -156,6 +156,8 @@ def known_columns_before(name=None):
             known.update(
                 re.findall(r"ADD COLUMN IF NOT EXISTS\s+`?(\w+)`?", statement, re.I)
             )
+            if re.match(r"CREATE TABLE IF NOT EXISTS\b", statement, re.I):
+                known.update(re.findall(r"^\s+`?(\w+)`?\s+\w", statement, re.M))
     return frozenset(known)
 
 

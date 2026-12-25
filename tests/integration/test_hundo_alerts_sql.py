@@ -26,7 +26,7 @@ from types import SimpleNamespace
 import pymysql
 import pytest
 
-from modules import hundo_alerts
+from modules import giveaways, hundo_alerts
 from modules.config import Config
 from modules.database_connector import DatabaseConnector
 from modules.hundo_alerts import (
@@ -396,6 +396,23 @@ def test_an_owned_shiny_costume_is_not_the_ordinary_shiny():
     assert run(store.owns_shiny(1, 1, 163, 11))
     tick_off(1, 1, 0, category="shiny")
     assert run(store.owns_shiny(1, 1, 163, 14))
+
+
+def test_a_giveaway_with_twenty_winners_can_be_published():
+    for path in sorted((Path(__file__).parents[2] / "migrations").glob("*giveaway*")):
+        for statement in split_statements(path.read_text()):
+            _run(statement, database="poliswag")
+    winners = giveaways.dump([10**18 + i for i in range(20)])
+    _run(
+        "INSERT INTO giveaway (message_id, channel_id, guild_id, emoji, draw_at,"
+        " created_by, status, awaiting_review, pending_ids, review_message_id)"
+        " VALUES (1, 2, 3, 'x', NOW(), 4, 'drawn', 1, %s, 5)",
+        (winners,),
+        "poliswag",
+    )
+    _run(giveaways.PUBLISH_SQL, (winners, None, 1, 5, winners), "poliswag")
+    (row,) = _run(giveaways.SELECT_SQL, (1,), "poliswag")[1]
+    assert len(giveaways.winner_ids(row)) == 20
 
 
 @pytest.mark.parametrize(
