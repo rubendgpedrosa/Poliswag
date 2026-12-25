@@ -113,12 +113,16 @@ class TestWiring:
 
         poliswag.add_cog.assert_awaited_once()
 
-    def test_the_cog_may_be_used_in_a_dm(self):
-        """modules/dm_policy refuses strangers' DMs cog by cog; without this
-        the command answers nobody but the owner and the admins."""
-        from modules.dm_policy import DM_EXEMPT_COGS
+    @pytest.mark.parametrize("member", [True, False])
+    def test_a_dm_is_answered_for_members_only(self, cog, member):
+        from modules.dm_policy import may_run_in_dm
 
-        assert Support.__cog_name__ in DM_EXEMPT_COGS
+        ctx = make_ctx(dm=True)
+        ctx.cog, ctx.command = cog, cog.mbway
+        ctx.bot.ADMIN_USERS_IDS = []
+        found = object() if member else None
+        ctx.bot.guilds = [MagicMock(members=[object()], get_member=lambda _id: found)]
+        assert may_run_in_dm(ctx) is member
 
 
 class TestTheOwnerNote:

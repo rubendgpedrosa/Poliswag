@@ -18,7 +18,7 @@ Full command table. The core `docs/context.md` keeps only the auth summary.
 | `shiny.py` | `!shiny <código>` / `!shiny` / `!shiny remover`; listener for the alert verdict buttons | `!shiny`: `MY_ID` only during the pilot (`owner_only`), built for members, works in DMs (own membership check) |
 | `shiny_access_requests.py` | Listener for the shiny-map **Aceitar**/**Rejeitar** buttons on the moderation-channel embeds | `MY_ID` or `ADMIN_USERS_IDS`, only in `MOD_CHANNEL_ID` |
 | `spawn_history.py` | `!spawnhistory`, `!spawnhistory export [hours]`, `!spawnhistory leaderboard [hours]`, `!spawnhistory image`; independent 30-second collector | `MY_ID` only |
-| `support.py` | `!mbway` — dados de apoio por MB Way | Público; só responde por DM (em canal apaga o comando). O texto vem de `MBWAY_DETAILS` |
+| `support.py` | `!mbway` — dados de apoio por MB Way | Membros; só responde por DM (em canal apaga o comando). O texto vem de `MBWAY_DETAILS` |
 | `mentions.py` | Owner mentions delegate free-form requests privately; other tagged members get public answers from **Hermiswag** (separate sandboxed Hermes on this host, Sonnet 5.5; channel conversation in convívio/chat-raids/suporte-tecnico, 6-hourly learning from the server), "lista de …" CSV dumps, fallback to the agent worker | Actual Discord identity; owner agents read-only; public path sees only validated public data; cooldowns. See `agents.md` → Hermiswag |
 
 ## Removed on 2026-11-11
