@@ -1,12 +1,13 @@
 name: Poliswag CI Pipeline
 
 on:
+  # '**' and not '*': the work branches have a slash in their name.
   push:
     branches:
-      - '*'
+      - '**'
   pull_request:
     branches:
-      - '*'
+      - '**'
 
 jobs:
   build:
