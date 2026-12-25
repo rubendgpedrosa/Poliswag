@@ -328,10 +328,16 @@ def test_replaying_every_migration_changes_no_data():
         database="poliswag",
     )
     _run("UPDATE scan_area SET label = 'X', active = 0", database="poliswag")
+    _run(
+        "INSERT INTO tracked_quest_reward (target, creator) VALUES (NULL, 'a'),"
+        " (NULL, 'b')",
+        database="poliswag",
+    )
     before = data()
     assert before["poliswag", "shiny_link"][1]["alert_areas"] == "marinha,maceira"
     replay()
     assert data() == before
+    assert [row["id"] for row in before["poliswag", "tracked_quest_reward"]] == [1, 2]
 
 
 def test_only_changes_and_explicit_retry_increment_the_revision():

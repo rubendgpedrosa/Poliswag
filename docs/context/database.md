@@ -5,7 +5,7 @@
 - `scanned TINYINT` — 1=finished, 0=scanning
 - `last_weekly_digest_date DATE` — guards digest deduplication
 
-**`tracked_quest_reward`** — `target VARCHAR`, `creator VARCHAR`, `createddate DATETIME`
+**`tracked_quest_reward`** — `id` PK (migration `048`, also in `poliswag`), `target VARCHAR` (unique), `creator VARCHAR`, `createddate DATETIME`
 
 **`excluded_event_type`** — `type VARCHAR`
 
