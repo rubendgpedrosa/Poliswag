@@ -398,10 +398,14 @@ def test_an_owned_shiny_costume_is_not_the_ordinary_shiny():
     assert run(store.owns_shiny(1, 1, 163, 14))
 
 
-def test_a_giveaway_with_twenty_winners_can_be_published():
+def _giveaway_table():
     for path in sorted((Path(__file__).parents[2] / "migrations").glob("*giveaway*")):
         for statement in split_statements(path.read_text()):
             _run(statement, database="poliswag")
+
+
+def test_a_giveaway_with_twenty_winners_can_be_published():
+    _giveaway_table()
     winners = giveaways.dump([10**18 + i for i in range(20)])
     _run(
         "INSERT INTO giveaway (message_id, channel_id, guild_id, emoji, draw_at,"
@@ -410,9 +414,28 @@ def test_a_giveaway_with_twenty_winners_can_be_published():
         (winners,),
         "poliswag",
     )
+    before = _run(giveaways.SELECT_SQL, (1,), "poliswag")[1]
     _run(giveaways.PUBLISH_SQL, (winners, None, 1, 5, winners), "poliswag")
     (row,) = _run(giveaways.SELECT_SQL, (1,), "poliswag")[1]
-    assert len(giveaways.winner_ids(row)) == 20
+    assert len(giveaways.winner_ids(row)) == 20 and not giveaways.in_review(row)
+    # The public answer failed: the row is again what the review showed.
+    _run(giveaways.UNPUBLISH_SQL, (None, None, winners, None, 1, 5), "poliswag")
+    assert _run(giveaways.SELECT_SQL, (1,), "poliswag")[1] == before
+
+
+def test_only_an_unsent_review_older_than_a_minute_is_sent_again():
+    _giveaway_table()
+    _run(
+        "INSERT INTO giveaway (message_id, channel_id, guild_id, emoji, draw_at,"
+        " created_by, status, awaiting_review, review_message_id, drawn_at) VALUES"
+        " (1, 2, 3, 'x', NOW(), 4, 'drawn', 1, NULL, UTC_TIMESTAMP() - INTERVAL 2 MINUTE),"
+        " (2, 2, 3, 'x', NOW(), 4, 'drawn', 1, NULL, UTC_TIMESTAMP()),"
+        " (3, 2, 3, 'x', NOW(), 4, 'drawn', 1, 9, UTC_TIMESTAMP() - INTERVAL 2 MINUTE),"
+        " (4, 2, 3, 'x', NOW(), 4, 'drawn', 0, NULL, UTC_TIMESTAMP() - INTERVAL 2 MINUTE)",
+        database="poliswag",
+    )
+    rows = _run(giveaways.UNSENT_REVIEWS_SQL, database="poliswag")[1]
+    assert [row["message_id"] for row in rows] == [1]
 
 
 @pytest.mark.parametrize(
