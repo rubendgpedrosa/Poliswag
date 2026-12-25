@@ -70,13 +70,13 @@ class QuestExporter:
         export (compared via a content hash stored in the meta file) *and* the
         on-disk payload is present, valid and from today's Europe/Lisbon
         consumer day, so this is cheap to call on a timer. Pass ``force=True``
-        to always rewrite.
+        to always rewrite. With no live quest at all nothing is written.
 
         Each file is replaced atomically (temp file plus rename, payload
         before metadata); the pair itself is not atomic.
 
         Returns ``True`` when the files were (re)written, ``False`` when the
-        content was unchanged and the write was skipped.
+        content was unchanged or empty and the write was skipped.
         """
         qs = self.poliswag.quest_search
         await scan_areas.ensure()
@@ -192,6 +192,10 @@ class QuestExporter:
             entry["stopsCount"] = len(entry["pokestops"])
             quests.append(entry)
         quests.sort(key=lambda q: q["title"].lower())
+        if not quests:
+            # After midnight nothing is live yet: the site keeps yesterday's list.
+            logging.info("QuestExporter: no live quests, keeping the last file")
+            return False
 
         output = Path(self.output_path)
         meta_path = output.with_name("quests-meta.json")
