@@ -238,7 +238,7 @@ class Mentions(commands.Cog):
             return
         # Same @everyone neutralising as the tagged staff path.
         reply = re.sub(r"@(everyone|here)\b", r"@ \1", followup_reply(raw) or "")
-        reply = safe_reply(reply)
+        reply = safe_reply(reply, staff=True)
         if reply:
             await self.respond(ctx, reply)
             self.active.staff_replied(ctx.channel.id, partner=ctx.author.id)
@@ -372,7 +372,9 @@ class Mentions(commands.Cog):
             + FOLLOWUP_RULES,
             public_prompt("greeting", payload) + "\n\n" + FOLLOWUP_FORMAT,
         )
-        reply = safe_reply(followup_reply(raw) or "")
+        reply = safe_reply(
+            followup_reply(raw) or "", staff=channel.id == Config.MOD_CHANNEL_ID
+        )
         if not reply:
             return
         try:

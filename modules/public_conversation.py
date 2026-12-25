@@ -115,6 +115,16 @@ _SENSITIVE_OUTPUT = re.compile(
     r"\.env\b|/root|/opt|/etc)",
     re.I,
 )
+# Ordinary advice with words of _SENSITIVE_OUTPUT: a player with several
+# accounts, and a phone's or the game's settings (never the bot's own).
+_PLAIN_ADVICE = re.compile(
+    r"\b(?:ter|criar|usar|jogar\s+com)\s+(?:varias|duas|outras|multiplas)\s+contas\b"
+    r"(?!\s+n[oa]\s+mapa\b)|"
+    r"(?<!minhas )\bconfiguracoes\b"
+    r"(?![^.\n]{0,60}\b(?:bot|poli\w*|mapa|site|servidor\w*|server|sistema)\b)"
+)
+# STAFF_RULES has the agent explain these to the team: !scan, a Quest scan.
+_STAFF_TERMS = re.compile(r"!\w+|\bscan\s+de\s+quests\b")
 _PRIVATE_CLAIM = re.compile(
     r"(?:"
     r"\b(?:posso|podes|i\s+can|can\s+you|nao|no)\s+(?:alterar|altero|editar|"
@@ -168,7 +178,8 @@ _CODE = re.compile(
     r"\b(?:const|let|var)\s+\w+\s*=|"
     r"\b\w+\s*\([^)]*\)\s*\{[^}]*\}|"
     r"\breturn\s*[;{}()\d\"']|"
-    r"\b(?:sudo|apt-get|systemctl|docker)\b|\$\s)",
+    # A shell prompt, not a price: "custa 1$ ou 2 $ na loja".
+    r"\b(?:sudo|apt-get|systemctl|docker)\b|(?<!\d)(?<!\d\s)\$\s)",
     re.I,
 )
 _INTERNAL_PATH = re.compile(
@@ -265,8 +276,10 @@ def _safe_links(value):
     return True
 
 
-def safe_reply(value):
-    """Screen model text without defeating ordinary useful game answers."""
+def safe_reply(value, staff=False):
+    """Screen model text without defeating ordinary useful game answers.
+
+    `staff`: an answer in the moderation channel, which may name commands."""
     if not isinstance(value, str):
         return None
     value = value.replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -276,12 +289,13 @@ def safe_reply(value):
         return None
     if any(unicodedata.category(c).startswith("C") for c in value if c != "\n"):
         return None
-    normalized_value = re.sub(
-        r"\bfriend\s+code\b|\bcodigo\s+de\s+amigo\b", " ", normalized(value)
-    )
+    normalized_value = _GAME_CODE.sub(" ", normalized(value))
+    sensitive = _PLAIN_ADVICE.sub(" ", normalized_value)
+    if staff:
+        sensitive = _STAFF_TERMS.sub(" ", sensitive)
     name_pattern = _private_name_pattern(Config.PRIVATE_NAMES)
     if (
-        _SENSITIVE_OUTPUT.search(normalized_value)
+        _SENSITIVE_OUTPUT.search(sensitive)
         or _PRIVATE_CLAIM.search(normalized_value)
         or (name_pattern is not None and name_pattern.search(normalized_value))
         or _ASSIGNMENT.search(value)
@@ -297,7 +311,8 @@ def safe_reply(value):
         return None
     if re.search(r"\b(?:sk-|ghp_|xox[baprs]-|AKIA|eyJ)[A-Za-z0-9._-]{8,}", value):
         return None
-    if re.search(r"\b[A-Z][A-Z0-9_]{7,}\b", value):
+    # A constant or a key (SECRET_ENV), not a shout (ESPETACULAR).
+    if re.search(r"\b(?=\w*[0-9_])[A-Z][A-Z0-9_]{7,}\b", value):
         return None
     if re.search(r"\S{200,}", value):
         return None
@@ -466,7 +481,7 @@ class PublicConversation:
                     # never pings (mentions are off), so neutralise it rather
                     # than drop the whole answer.
                     raw = re.sub(r"@(everyone|here)\b", r"@ \1", raw)
-                line = safe_reply(raw)
+                line = safe_reply(raw, staff=staff)
                 unsafe = isinstance(raw, str) and bool(raw.strip()) and line is None
             except Exception:
                 line = None

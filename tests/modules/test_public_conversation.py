@@ -420,6 +420,11 @@ def test_statistics_are_bounded_numeric_values(number):
         "Um Friend Code serve para adicionar amigos no jogo.",
         "[mapa](https://pogoleiria.pt/mapa)",
         "<https://pogoleiria.pt/mapa>",
+        "Abre as Configurações do telemóvel e dá permissão de localização.",
+        "Podes ter várias contas, mas joga com uma de cada vez.",
+        "Podes escrever o código promocional na loja web.",
+        "A Raid custa 1$ na loja, ou 5 $ no pacote.",
+        "ESPETACULAR, um Shiny!",
     ],
 )
 def test_useful_game_answer_survives_output_screening(text):
@@ -466,10 +471,24 @@ def test_public_link_screening_rejects_foreign_hosts_and_userinfo(text):
         "Sou um modelo de linguagem.",
         "O faynn chama-se Zephyr na vida real.",
         "O faynn é o Zephyr Quill.",
+        "As contas do mapa são 40.",
+        "O mapa usa várias contas.",
+        "As configurações do bot são estas.",
+        "As minhas configurações são estas.",
+        "Corre $ ls",
+        "ABCD1234EFGH",
     ],
 )
 def test_unsafe_model_output_is_never_published(text):
     assert safe_reply(text) is None
+    assert safe_reply(text, staff=True) is None
+
+
+def test_only_the_team_may_read_about_the_scan_command():
+    text = "Usa !scan para começar um scan de quests e !ticks para ver o agendador."
+    assert safe_reply(text, staff=True) == text
+    assert safe_reply(text) is None
+    assert safe_reply("O scan do scanner parou.", staff=True) is None
 
 
 def test_member_and_guild_cooldowns_and_expiry(monkeypatch):
