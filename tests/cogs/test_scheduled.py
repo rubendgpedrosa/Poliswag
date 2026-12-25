@@ -62,6 +62,7 @@ def _no_real_side_effects(monkeypatch, tmp_path):
 
 def _make_poliswag():
     poliswag = MagicMock()
+    poliswag.retry_channels = AsyncMock()
     poliswag.db.get_data_from_database = AsyncMock(return_value=[])
     poliswag.db.execute_query_to_database = AsyncMock()
     poliswag.CONVIVIO_CHANNEL = MagicMock()
@@ -546,7 +547,7 @@ class TestStepGroups:
 
     def test_every_step_is_in_exactly_one_loop(self, cog):
         names = [step.name for steps in cog._runner.loops.values() for step in steps]
-        assert len(names) == len(set(names)) == 22
+        assert len(names) == len(set(names)) == 23
 
     def test_alerts_keep_the_order_the_shiny_steps_rely_on(self, cog):
         names = [step.name for step in cog._runner.loops["alerts"]]

@@ -269,6 +269,8 @@ class Scheduled(commands.Cog):
                 ),
             ],
             "chores": [
+                # Nothing to do unless a channel lookup failed on a reconnect.
+                Step("channels", lambda: poliswag.retry_channels()),
                 # The fetch stays right before the check that reads what it
                 # stored, and paces itself (a 15 min cache, a retry each pass
                 # while ScrapedDuck fails): an interval here as well made it

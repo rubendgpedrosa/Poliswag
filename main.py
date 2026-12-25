@@ -2,6 +2,7 @@
 import logging
 import re
 
+import aiohttp
 import discord
 from discord.ext import commands
 
@@ -117,6 +118,9 @@ class Poliswag(commands.Bot):
         self.ACCOUNTS_CHANNEL = None
         self.TRAP_CHANNEL = None
         self.EVENT_PANEL_CHANNEL = None
+        # Names of the channels above whose last lookup failed for a reason
+        # that can pass (get_channels).
+        self._channels_to_retry = set()
 
         self.ADMIN_USERS_IDS = Config.ADMIN_USERS_IDS
 
@@ -262,14 +266,16 @@ class Poliswag(commands.Bot):
         self.add_view(EventPanelView(self))
         await self.tree.sync()
 
-    async def get_channels(self):
+    async def get_channels(self, only=None):
         """Resolve each configured channel independently.
 
-        A lookup failure for one channel (Forbidden/NotFound/HTTPException)
-        clears that attribute to None, logs which channel failed, and still
-        attempts the remaining channels. Unset ids also clear to None so a
-        reconnect never keeps a stale reference. Cancellation and unrelated
-        programmer errors propagate.
+        A channel that is gone or closed to the bot (NotFound/Forbidden)
+        clears that attribute to None. A failure that can pass (another HTTP
+        error, the network) keeps the channel the bot already had; the
+        scheduler retries it (`retry_channels`). Either way the failure is
+        logged and the remaining channels are still attempted. Unset ids also
+        clear to None so a reconnect never keeps a stale reference.
+        Cancellation and unrelated programmer errors propagate.
         """
         channels = {
             "QUEST_CHANNEL": Config.QUEST_CHANNEL_ID,
@@ -280,6 +286,9 @@ class Poliswag(commands.Bot):
             "EVENT_PANEL_CHANNEL": Config.EVENT_PANEL_CHANNEL_ID,
         }
         for attr, channel_id in channels.items():
+            if only is not None and attr not in only:
+                continue
+            self._channels_to_retry.discard(attr)
             if not channel_id:
                 self.utility.log_to_file(
                     f"{attr}_ID is unset or 0; channel will not be resolved",
@@ -289,13 +298,22 @@ class Poliswag(commands.Bot):
                 continue
             try:
                 setattr(self, attr, await self.fetch_channel(channel_id))
-            except (discord.Forbidden, discord.NotFound, discord.HTTPException) as e:
+            except (discord.HTTPException, aiohttp.ClientError, OSError) as e:
+                # A timeout is an OSError too (TimeoutError).
                 self.utility.log_to_file(
                     f"Failed to resolve {attr} ({channel_id}): "
                     f"{type(e).__name__}: {e}",
-                    "ERROR",
+                    "ERROR" if only is None else "WARNING",
                 )
-                setattr(self, attr, None)
+                if isinstance(e, (discord.Forbidden, discord.NotFound)):
+                    setattr(self, attr, None)
+                else:
+                    self._channels_to_retry.add(attr)
+
+    async def retry_channels(self):
+        """Scheduler step: look up again what a passing failure left out."""
+        if self._channels_to_retry:
+            await self.get_channels(only=set(self._channels_to_retry))
 
 
 def main():

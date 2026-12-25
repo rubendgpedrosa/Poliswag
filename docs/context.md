@@ -10,7 +10,7 @@ Discord bot (`discord.py`) for the **PoGoLeiria** Pokémon GO community (Leiria 
 - Docker Compose (dev + prod) · `pytest` · `black` + `ruff` (pre-commit) · `vulture`
 
 ## Entry point
-`main.py` — `Poliswag(commands.Bot)` instantiates all service modules and loads all cogs in `setup_hook`. Bot channels are resolved in `on_ready` → `get_channels()` one id at a time; an unset or failing id logs an ERROR and becomes `None` without blocking the rest.
+`main.py` — `Poliswag(commands.Bot)` instantiates all service modules and loads all cogs in `setup_hook`. Bot channels are resolved in `on_ready` → `get_channels()` one id at a time; an unset id, or a channel that is gone or closed to the bot, logs an ERROR and becomes `None` without blocking the rest. A failure that can pass (network, Discord 5xx) keeps the known channel, and the scheduler step `channels` tries again.
 
 ## Module map (`modules/`) — one line each; behaviour in `context/modules.md`
 

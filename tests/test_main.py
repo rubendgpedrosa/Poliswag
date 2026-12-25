@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
 import discord
 import pymysql
 import pytest
@@ -25,6 +26,7 @@ def _make_bot(monkeypatch, ids):
         "EVENT_PANEL_CHANNEL",
     ):
         setattr(bot, attr, None)
+    bot._channels_to_retry = set()
     monkeypatch.setattr(Config, "QUEST_CHANNEL_ID", ids.get("QUEST_CHANNEL", 1))
     monkeypatch.setattr(Config, "CONVIVIO_CHANNEL_ID", ids.get("CONVIVIO_CHANNEL", 2))
     monkeypatch.setattr(Config, "MOD_CHANNEL_ID", ids.get("MOD_CHANNEL", 3))
@@ -119,6 +121,46 @@ async def test_reconnect_failure_clears_previously_resolved_channel(monkeypatch)
     await bot.get_channels()
     assert bot.QUEST_CHANNEL is None
     assert bot.CONVIVIO_CHANNEL is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        _discord_error("http"),
+        aiohttp.ServerDisconnectedError(),
+        ConnectionResetError("reset"),
+        TimeoutError(),
+    ],
+)
+async def test_a_passing_failure_keeps_the_channel_and_is_retried(monkeypatch, error):
+    bot = _make_bot(monkeypatch, {})
+    first = object()
+    bot.fetch_channel = AsyncMock(return_value=first)
+    await bot.get_channels()
+
+    others = [object() for _ in range(5)]
+    bot.fetch_channel = AsyncMock(side_effect=[error, *others])
+    await bot.get_channels()
+    assert bot.QUEST_CHANNEL is first
+    assert bot.EVENT_PANEL_CHANNEL is others[-1]
+
+    fresh = object()
+    bot.fetch_channel = AsyncMock(return_value=fresh)
+    await bot.retry_channels()
+    await bot.retry_channels()  # nothing is missing any more
+    bot.fetch_channel.assert_awaited_once_with(1)
+    assert bot.QUEST_CHANNEL is fresh
+
+
+@pytest.mark.asyncio
+async def test_a_channel_that_is_gone_is_not_retried(monkeypatch):
+    bot = _make_bot(monkeypatch, {})
+    bot.fetch_channel = AsyncMock(side_effect=_discord_error("notfound"))
+    await bot.get_channels()
+    bot.fetch_channel.reset_mock()
+    await bot.retry_channels()
+    bot.fetch_channel.assert_not_awaited()
 
 
 @pytest.mark.asyncio
