@@ -206,7 +206,14 @@ class Pokedex(commands.Cog):
         )
 
     async def reconcile(self):
-        """Align the table with who is in the guild. Called from on_ready."""
+        """Align the table with who is in the guild. Called from on_ready.
+
+        discord.py says ready even when the member list timed out half-way; a
+        partial list would mark real members as gone, so it waits for the next.
+        """
+        if not all(guild.chunked for guild in self.poliswag.guilds):
+            print("Pokédex reconcile: member list incomplete, skipped")
+            return
         member_ids = {m.id for guild in self.poliswag.guilds for m in guild.members}
         if not member_ids:
             return

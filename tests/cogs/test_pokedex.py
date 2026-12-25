@@ -124,6 +124,15 @@ async def test_reconcile_passes_the_guild_member_ids(cog, poliswag):
     poliswag.trade_player_store.reconcile.assert_awaited_once_with({1, 2})
 
 
+async def test_reconcile_waits_for_the_whole_member_list(cog, poliswag):
+    poliswag.guilds = [guild_with(1)]
+    poliswag.guilds[0].chunked = False
+
+    await cog.reconcile()
+
+    poliswag.trade_player_store.reconcile.assert_not_awaited()
+
+
 async def test_trocas_deletes_the_command_message_in_a_channel(cog):
     ctx = ctx_for(member())
     await Pokedex.pokedex.callback(cog, ctx)

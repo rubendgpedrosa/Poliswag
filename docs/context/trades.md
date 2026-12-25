@@ -12,7 +12,7 @@ Source: `modules/trade_digest.py`, `modules/trade_dm.py`, `modules/trade_announc
 - `cogs/pokedex.py` generates a code with `modules/trade_codes.py`: Crockford base32 (no I/L/O/U), 16 chars, 80 bits; only the SHA-256 is stored (`code_hash`). `apps/landing/lib/pokedex/code.ts` mirrors it, pinned to the same test vector.
 - The DM carries a tappable link (`POKEDEX_URL/entrar/<code>?o=pokedex-login`) and then the bare code in a second message (long-press → Copy Text). Every `!pokedex` replaces the hash, ending older sessions.
 - Command aliases `!trades` / `!trocas` still answer (kept out of `!help pokedex`). In a channel the invocation is deleted and a 15 s confirmation is posted; in a DM the code is the reply.
-- `modules/membership.py` blocks non-members in DMs only (guild channels are proof; fails open when no guild cache exists). `on_member_remove` / `on_member_join` set/clear `left_at`; `reconcile()` on startup catches changes missed while the bot was down.
+- `modules/membership.py` blocks non-members in DMs only (guild channels are proof; fails open when no guild cache exists). `on_member_remove` / `on_member_join` set/clear `left_at`; `reconcile()` on startup catches changes missed while the bot was down. It does nothing while the member list of a server is incomplete (`guild.chunked`).
 
 ## The 09:00 digest
 - `trade_digest.tick(now)` posts once a day from 09:00 (`DIGEST_HOUR`), using `last_trade_digest_at` as both "already posted today" and the read window; a restart later that morning stays quiet. The first-ever run sets the watermark and posts nothing.
