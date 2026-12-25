@@ -22,6 +22,7 @@ import asyncio
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pymysql
 import pytest
@@ -39,7 +40,7 @@ from modules.hundo_alerts import (
     rule_row,
 )
 from modules.hundo_confirmation import _CLAIM, _FINISH, claim, finish
-from modules.migrations import split_statements
+from modules.migrations import apply_migrations, split_statements
 
 # The conftest patches pymysql.connect for every test; keep the real one.
 _REAL_CONNECT = pymysql.connect
@@ -52,6 +53,7 @@ _MIGRATIONS = [
         "015_add_hundo_confirmed_settings.sql",
         "016_hundo_delivery_recovery.sql",
         "040_add_scan_areas.sql",
+        "046_add_maceira_area_keys.sql",
     )
 ]
 _REFUSE = {"golbat", "dragonite", "reactmap", "koji", "stats", "fletchling"}
@@ -129,7 +131,7 @@ def _run(sql, params=None, database=None):
 def _migrate():
     for migration in _MIGRATIONS:
         for statement in split_statements(migration.read_text()):
-            # 040 also creates scan_area and widens shiny_link, both in
+            # 040 and 046 also touch scan_area and shiny_link, both in
             # poliswag; qualified statements (pogoleiria.trade_player) are
             # unaffected by the default schema.
             _run(statement, database="poliswag")
@@ -266,7 +268,7 @@ def test_migrations_replay_and_add_off_by_default_columns():
     assert {c["name"]: (c["type"], c["dflt"], c["nullable"]) for c in columns} == {
         "hundo_dms": ("tinyint(1)", "0", "NO"),
         "hundo_areas": (
-            "set('leiria','marinha','batalha','portodemos','moita')",
+            "set('leiria','marinha','batalha','portodemos','moita','maceira')",
             "'leiria,marinha'",
             "NO",
         ),
@@ -288,10 +290,48 @@ def test_migrations_replay_and_add_off_by_default_columns():
     )
     assert shiny_columns == [
         {
-            "type": "set('leiria','marinha','batalha','portodemos','moita')",
+            "type": "set('leiria','marinha','batalha','portodemos','moita','maceira')",
             "dflt": "'leiria'",
         }
     ]
+
+
+def test_replaying_every_migration_changes_no_data():
+    """What each start of the bot does to the live tables: nothing."""
+
+    async def execute(statement):
+        _run(statement, database="poliswag")
+
+    def replay():
+        log = MagicMock()
+        run(apply_migrations(SimpleNamespace(execute_query_to_database=execute), log))
+        errors = [c.args[0] for c in log.call_args_list if c.args[1] == "ERROR"]
+        # The scanner's schema is not on this server: only its view fails.
+        assert len(errors) == 1 and "golbat." in errors[0], errors
+
+    def data():
+        _, tables = _run(
+            "SELECT TABLE_SCHEMA AS db, TABLE_NAME AS name FROM"
+            " information_schema.TABLES WHERE TABLE_TYPE = 'BASE TABLE'"
+            " AND TABLE_SCHEMA IN ('poliswag', 'pogoleiria')"
+        )
+        return {
+            (t["db"], t["name"]): _run(f"SELECT * FROM {t['db']}.{t['name']}")[1]
+            for t in tables
+        }
+
+    replay()
+    add_player(1, hundo_areas="leiria,maceira", shiny_areas="maceira")
+    _run(
+        "INSERT INTO shiny_link (discord_id, alert_leiria, alert_marinha, alert_areas)"
+        " VALUES (1, 1, 1, 'leiria'), (2, 1, 0, 'marinha,maceira')",
+        database="poliswag",
+    )
+    _run("UPDATE scan_area SET label = 'X', active = 0", database="poliswag")
+    before = data()
+    assert before["poliswag", "shiny_link"][1]["alert_areas"] == "marinha,maceira"
+    replay()
+    assert data() == before
 
 
 def test_only_changes_and_explicit_retry_increment_the_revision():
