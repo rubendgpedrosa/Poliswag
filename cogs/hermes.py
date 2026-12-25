@@ -232,7 +232,8 @@ def _safe(text, limit):
     """One-line, markdown-escaped excerpt; possible credentials are never shown."""
     if not isinstance(text, str) or not text.strip():
         return ""
-    if _SENSITIVE.search(text):
+    text = _hide_credentials(text)
+    if text is None:
         return "(detalhes ocultados)"
     return discord.utils.escape_markdown(_clip(text, limit)).replace("@", "＠")
 
@@ -748,9 +749,30 @@ async def send_segments(
 # Do not echo a credential-bearing shell command into a Discord approval card.
 _SENSITIVE = re.compile(
     r"(?i)(token|secret|password|passwd|authorization|api[_-]?key|bearer|"
-    r"private.key|credentials|\.env\b|BEGIN [A-Z ]*KEY|ssh-rsa|ssh-ed25519|"
-    r"[A-Za-z0-9+/=_-]{48,})"
+    r"private.key|credentials|\.env\b|BEGIN [A-Z ]*KEY|ssh-rsa|ssh-ed25519)"
 )
+_LONG_TEXT = re.compile(r"[A-Za-z0-9+/=_-]{48,}")
+
+
+def _hide_credentials(text):
+    """None when `text` names a credential: its value can be anywhere in it.
+    A long key without a name is masked alone. A file path is not a key: the
+    owner must see what a command deletes."""
+    if _SENSITIVE.search(text):
+        return None
+
+    def mask(match):
+        run = match.group()
+        word = re.split(r"\s", text[: match.start()])[-1]  # what it continues
+        path = (
+            (run.startswith("/") or word.endswith("."))
+            and "://" not in word
+            and "/" in run
+            and all(len(part) < 48 for part in run.split("/"))
+        )
+        return run if path else "(detalhes ocultados)"
+
+    return _LONG_TEXT.sub(mask, text)
 
 
 def approval_details(approval):
@@ -758,7 +780,8 @@ def approval_details(approval):
     for label, key in (("Ação", "description"), ("Comando", "command")):
         value = approval.get(key)
         if isinstance(value, str) and value.strip():
-            if _SENSITIVE.search(value) or len(value) > 1800:
+            value = _hide_credentials(value) if len(value) <= 1800 else None
+            if value is None:
                 details.append(
                     f"**{label}:** detalhes ocultados por poderem conter credenciais."
                 )
