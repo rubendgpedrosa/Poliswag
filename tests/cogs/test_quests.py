@@ -164,6 +164,31 @@ class TestLegacyQuestCmd:
                 url="attachment://quest-map.png"
             )
 
+    async def test_a_broad_search_stops_and_points_to_the_site(self, cog):
+        ctx = make_ctx(invoked_with="questleiria")
+        ctx.send = AsyncMock(return_value=MagicMock(delete=AsyncMock()))
+        search = cog.poliswag.quest_search
+        search.find_quest_by_search_keyword.return_value = [{"stop": 1}]
+        search.group_pokestops_by_reward.return_value = {
+            n: {"title": f"Catch {n}", "pokestops": [{}]} for n in range(4)
+        }
+        # Four rewards of two pages each: eight messages.
+        search.group_pokestops_geographically.return_value = [[{}], [{}]]
+        maps = cog.poliswag.image_generator.generate_static_map_for_group_of_quests
+        maps.return_value = None
+
+        await Quests.legacy_questcmd.callback(cog, ctx, search="catch 5 & win")
+
+        # The progress message, five results and the note.
+        assert ctx.send.await_count == 7
+        assert maps.await_count == 5
+        note = ctx.send.await_args_list[-1].kwargs["embed"]
+        assert "5 de 8" in note.title
+        assert (
+            "https://pogoleiria.pt/quests?q=catch+5+%26+win&zona=leiria"
+            in note.description
+        )
+
     async def test_render_failure_still_sends_quest_list(self, cog):
         ctx = make_ctx(invoked_with="questmarinha")
         processing = MagicMock()

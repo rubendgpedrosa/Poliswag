@@ -1,4 +1,5 @@
 from io import BytesIO
+from urllib.parse import urlencode
 
 import discord
 from discord.ext import commands
@@ -6,6 +7,11 @@ from discord.ext import commands
 from modules import scan_areas
 from modules.embeds import build_embed
 from modules.permissions import mods_only
+
+# A broad word ("catch") finds dozens of rewards, each with its own message and
+# map. A Pokémon or an item needs one to five.
+MAX_MESSAGES = 5
+QUESTS_URL = "https://pogoleiria.pt/quests"
 
 
 class Quests(commands.Cog):
@@ -167,39 +173,55 @@ class Quests(commands.Cog):
             found_quests
         )
 
+        pages = []
         for group_data in reward_groups.values():
+            groups = self.poliswag.quest_search.group_pokestops_geographically(
+                group_data["pokestops"], self.MAX_POKESTOPS_PER_EMBED
+            )
+            pages += [
+                (group_data, group, page, len(groups))
+                for page, group in enumerate(groups, 1)
+            ]
+
+        for group_data, pokestop_group, page, page_count in pages[:MAX_MESSAGES]:
             reward_text = group_data.get("reward_text", "")
             reward_title = (
                 f"{group_data['title']} — {reward_text}"
                 if reward_text
                 else group_data["title"]
             )
-            all_pokestops = group_data["pokestops"]
-            pokestop_groups = self.poliswag.quest_search.group_pokestops_geographically(
-                all_pokestops, self.MAX_POKESTOPS_PER_EMBED
+            embed = self.poliswag.quest_search.create_quest_embed(
+                reward_title,
+                pokestop_group,
+                area_key,
+                page,
+                page_count,
+                total_stops=len(group_data["pokestops"]),
             )
-            for page, pokestop_group in enumerate(pokestop_groups, 1):
-                embed = self.poliswag.quest_search.create_quest_embed(
-                    reward_title,
-                    pokestop_group,
-                    area_key,
-                    page,
-                    len(pokestop_groups),
-                    total_stops=len(all_pokestops),
+            map_image = await self.poliswag.image_generator.generate_static_map_for_group_of_quests(
+                pokestop_group, area=area_key
+            )
+            if map_image:
+                filename = "quest-map.png"
+                embed.set_image(url=f"attachment://{filename}")
+                file = discord.File(BytesIO(map_image), filename=filename)
+                try:
+                    await ctx.send(embed=embed, file=file)
+                finally:
+                    file.close()
+            else:
+                await ctx.send(embed=embed)
+
+        if len(pages) > MAX_MESSAGES:
+            link = f"{QUESTS_URL}?{urlencode({'q': search, 'zona': area_key})}"
+            await ctx.send(
+                embed=build_embed(
+                    f"Mostrei {MAX_MESSAGES} de {len(pages)} resultados",
+                    f"[Vê todas as Quests de {location} para esta pesquisa]({link}) "
+                    "no site, ou escreve uma palavra mais exata: o nome do Pokémon "
+                    "ou do item.",
                 )
-                map_image = await self.poliswag.image_generator.generate_static_map_for_group_of_quests(
-                    pokestop_group, area=area_key
-                )
-                if map_image:
-                    filename = "quest-map.png"
-                    embed.set_image(url=f"attachment://{filename}")
-                    file = discord.File(BytesIO(map_image), filename=filename)
-                    try:
-                        await ctx.send(embed=embed, file=file)
-                    finally:
-                        file.close()
-                else:
-                    await ctx.send(embed=embed)
+            )
 
         await processing_msg.delete()
 
