@@ -345,6 +345,28 @@ async def test_dependency_failure_recovers_without_stopping_other_steps(runner):
     assert other.await_count == 2
 
 
+async def test_after_failure_reads_what_is_stored_but_never_beside_the_producer(
+    runner,
+):
+    release = asyncio.Event()
+
+    async def slow_failure():
+        await release.wait()
+        raise RuntimeError("feed down")
+
+    upstream = Step("upstream", slow_failure, budget=0.01)
+    reader = Step("reader", AsyncMock(), depends_on=("upstream",), after_failure=True)
+    runner.add_loop("loop", [upstream, reader])
+    await runner.run_pass("loop")
+    assert reader.blocked_by == "upstream"
+    reader.run.assert_not_awaited()
+    release.set()
+    await upstream._task
+    await runner.run_pass("loop")
+    assert upstream.failures == 2 and reader.blocked_by == ""
+    reader.run.assert_awaited_once()
+
+
 async def test_reader_overrun_prevents_producer_overlap(runner):
     release = asyncio.Event()
     producer = AsyncMock()

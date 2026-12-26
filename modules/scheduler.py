@@ -34,7 +34,9 @@ class Step:
 
     `every` is the least number of seconds between two starts (0: every
     pass). `budget` is how long the loop waits for a run before going on
-    without it.
+    without it. A step waits for each step in `depends_on` to succeed; with
+    `after_failure` it waits only while that step runs, then uses what an
+    earlier run stored.
     """
 
     name: str
@@ -42,6 +44,7 @@ class Step:
     every: float = 0
     budget: float = DEFAULT_BUDGET
     depends_on: tuple[str, ...] = ()
+    after_failure: bool = False
     runs: int = 0
     failures: int = 0
     overruns: int = 0
@@ -92,7 +95,8 @@ class StepRunner:
             step.blocked_by = ""
             for dep_name in step.depends_on:
                 dep = by_name[dep_name]
-                if dep.running or not dep._successes or dep.last_error:
+                failed = not dep._successes or dep.last_error
+                if dep.running or (failed and not step.after_failure):
                     step.blocked_by = dep_name
                     break
             if step.blocked_by:

@@ -48,13 +48,14 @@ The weekly calendar is chunked at line boundaries within Discord's 4096-char des
 
 ### Scheduler dependencies and ingestion failures
 
-Event checks wait for the latest event fetch to finish successfully; a fetch that
-runs past its budget keeps running, without holding unrelated chores. A failed
+Event checks wait while an event fetch runs. When the fetch fails, they use the
+stored calendar (`after_failure`, 2026-12-26), so events are posted while the feed
+is down. A fetch that runs past its budget keeps running, without holding unrelated chores. A failed
 fetch, invalid feed, storage error or partial ingestion is recorded as a failure
 in `!ticks`, and retries on the next pass without advancing the 15-minute cache.
 A partial ingestion may have written valid rows, but skips future-row cleanup and
 retention pruning; existing rows are retained. A successful cached fetch represents
-the last complete ingestion. The same dependency rule keeps shiny alerts behind
-odds and availability. Producers wait while their dependent is still running,
+the last complete ingestion. Shiny alerts are more strict: they
+wait until the odds and the availability succeed. Producers wait while their dependent is still running,
 and an overrun's completed result is offered to the dependent before another
 producer run begins. `!ticks` names the dependency a step is waiting for.

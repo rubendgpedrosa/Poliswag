@@ -285,6 +285,9 @@ class Scheduled(commands.Cog):
                     lambda: self._check_events(),
                     budget=120,
                     depends_on=("events_fetch",),
+                    # The feed can be down for hours; the events that start
+                    # meanwhile are already in the stored calendar.
+                    after_failure=True,
                 ),
                 # A forced update comes with days of notice; once a minute
                 # was 1,440 requests a day to Niantic and half the error log.

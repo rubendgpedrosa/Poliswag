@@ -385,6 +385,15 @@ class TestScheduledTasksLoop:
         cog._check_daily_error_digest.assert_awaited_once()
 
 
+async def test_events_are_posted_while_the_event_feed_is_down(cog):
+    cog.poliswag.event_manager.fetch_events = AsyncMock(
+        side_effect=RuntimeError("Failed to fetch events from API")
+    )
+    cog._check_events = AsyncMock()
+    await cog._runner.run_pass("chores")
+    cog._check_events.assert_awaited_once()
+
+
 class TestHundoAlertsStep:
     """The real HundoAlerts.tick inside the scheduler, its I/O faked."""
 
