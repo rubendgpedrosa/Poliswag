@@ -72,8 +72,8 @@ class QuestExporter:
         consumer day, so this is cheap to call on a timer. Pass ``force=True``
         to always rewrite. With no live quest at all nothing is written.
 
-        Each file is replaced atomically (temp file plus rename, payload
-        before metadata); the pair itself is not atomic.
+        Each file is replaced atomically (temp file plus rename: photos,
+        payload, metadata); the three together are not atomic.
 
         Returns ``True`` when the files were (re)written, ``False`` when the
         content was unchanged or empty and the write was skipped.
@@ -124,6 +124,7 @@ class QuestExporter:
             f"QuestExporter: {len(standard_rows) + len(alternative_rows)} quest rows"
         )
 
+        photos: dict[str, str] = {}
         merged: dict[str, dict] = {}
         seen_stops: dict[str, set] = {}
         for rows in (standard_rows, alternative_rows):
@@ -184,7 +185,8 @@ class QuestExporter:
                     "done": False,
                 }
                 if row.get("url"):
-                    stop["imageUrl"] = row["url"]
+                    # The site's key for the same stop is toFixed(6).
+                    photos[f"{stop_key[1]:.6f},{stop_key[2]:.6f}"] = row["url"]
                 merged[key]["pokestops"].append(stop)
 
         quests = []
@@ -199,12 +201,16 @@ class QuestExporter:
 
         output = Path(self.output_path)
         meta_path = output.with_name("quests-meta.json")
+        photos_path = output.with_name("quests-photos.json")
         content_hash = hashlib.md5(
             json.dumps(quests, ensure_ascii=False, sort_keys=True).encode()
         ).hexdigest()
 
         if not force and self._read_stored_hash(meta_path) == content_hash:
-            if self._payload_usable(output, content_hash):
+            generated_at = self._usable_generated_at(output, content_hash)
+            if generated_at:
+                # A photo can change while the quests stay the same.
+                self._write_photos(photos_path, generated_at, photos)
                 logging.info(
                     f"QuestExporter: quest content unchanged ({len(quests)} quests), "
                     "skipping write"
@@ -220,7 +226,9 @@ class QuestExporter:
         # Each file is written atomically via a unique same-directory temp file
         # plus os.replace (per-file only). The payload/metadata pair is not a
         # transaction: a crash between the two leaves a fresh payload with a
-        # stale meta, which the next export recovers by rewriting.
+        # stale meta, which the next export recovers by rewriting. The photos
+        # come first, so a new list never points at the photos of the last one.
+        self._write_photos(photos_path, generated_at, photos)
         self._write_json_atomic(output, payload)
         self._write_json_atomic(
             meta_path,
@@ -242,38 +250,50 @@ class QuestExporter:
         value = data.get("contentHash")
         return value if isinstance(value, str) else None
 
-    @staticmethod
-    def _payload_usable(payload_path: Path, content_hash: str) -> bool:
-        """Whether the on-disk payload already satisfies this export.
+    @classmethod
+    def _write_photos(cls, path: Path, generated_at: str, photos: dict) -> None:
+        """Write the PokéStop photo addresses, unless the file already has them."""
+        data = {"generatedAt": generated_at, "photos": photos}
+        try:
+            if json.loads(path.read_text(encoding="utf-8")) == data:
+                return
+        except (OSError, ValueError):
+            pass
+        cls._write_json_atomic(path, data)
 
-        True only when the payload exists, parses to an object with a quests
-        list whose content hash matches, and whose ``generatedAt`` falls on
-        today's Europe/Lisbon consumer day (the site ignores older days).
-        Anything else means the next write must recover, even when the meta
-        hash matches.
+    @staticmethod
+    def _usable_generated_at(payload_path: Path, content_hash: str) -> str | None:
+        """``generatedAt`` of an on-disk payload that satisfies this export.
+
+        Only when the payload exists, parses to an object with a quests list
+        whose content hash matches, and whose ``generatedAt`` falls on today's
+        Europe/Lisbon consumer day (the site ignores older days). None means
+        the next write must recover, even when the meta hash matches.
         """
         try:
             with open(payload_path, encoding="utf-8") as f:
                 payload = json.load(f)
         except (OSError, json.JSONDecodeError):
-            return False
+            return None
         if not isinstance(payload, dict):
-            return False
+            return None
         quests = payload.get("quests")
         if not isinstance(quests, list):
-            return False
+            return None
         try:
             payload_hash = hashlib.md5(
                 json.dumps(quests, ensure_ascii=False, sort_keys=True).encode()
             ).hexdigest()
         except (TypeError, ValueError):
-            return False
+            return None
         if payload_hash != content_hash:
-            return False
+            return None
         generated = payload.get("generatedAt")
         if not isinstance(generated, str) or not generated:
-            return False
-        return _generated_lisbon_day(generated) == _lisbon_today()
+            return None
+        if _generated_lisbon_day(generated) != _lisbon_today():
+            return None
+        return generated
 
     @staticmethod
     def _write_json_atomic(target: Path, data) -> None:

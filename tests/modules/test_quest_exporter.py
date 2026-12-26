@@ -526,15 +526,17 @@ class TestExport:
                 assert stop["area_key"] in {"leiria", "marinha"}
         assert set(payload) == {"quests", "generatedAt"}
 
-        # Image URLs are passed through when present, absent otherwise.
-        stop_with_image = next(
-            s for s in standard_quest["pokestops"] if s["name"] == "Fonte Luminosa"
-        )
-        assert stop_with_image["imageUrl"] == "https://img/stop1.png"
-        stop_without_image = next(
-            s for s in standard_quest["pokestops"] if s["name"] == "Praça"
-        )
-        assert "imageUrl" not in stop_without_image
+        # Photo addresses are in their own file, keyed by the coordinates, and
+        # only for the stops that have one.
+        assert all("imageUrl" not in s for q in quests for s in q["pokestops"])
+        photos = json.loads((tmp_path / "quests-photos.json").read_text())
+        assert photos["generatedAt"] == payload["generatedAt"]
+        where = {
+            s["name"]: f"{s['location']['lat']:.6f},{s['location']['lng']:.6f}"
+            for s in standard_quest["pokestops"]
+        }
+        assert photos["photos"][where["Fonte Luminosa"]] == "https://img/stop1.png"
+        assert where["Praça"] not in photos["photos"]
 
         # Each pokestop is marked as not-done and has location floats.
         assert all(s["done"] is False for s in standard_quest["pokestops"])
@@ -869,6 +871,27 @@ class TestPayloadRecovery:
         assert await exporter.export() is False
         payload = json.loads((tmp_path / "quests.json").read_text())
         assert isinstance(payload["quests"], list)
+
+    async def test_a_new_photo_leaves_the_quest_file_alone(self, tmp_path):
+        import json
+
+        row = self._row()
+        row["url"] = "https://img/old.png"
+        exporter = self._make_exporter(tmp_path, [row])
+        assert await exporter.export() is True
+        quests = (tmp_path / "quests.json").read_text()
+
+        row["url"] = "https://img/new.png"
+        assert await exporter.export() is False
+        assert (tmp_path / "quests.json").read_text() == quests
+        photos = json.loads((tmp_path / "quests-photos.json").read_text())
+        assert photos["generatedAt"] == json.loads(quests)["generatedAt"]
+        assert list(photos["photos"].values()) == ["https://img/new.png"]
+
+        # A lost photo file comes back with the next export.
+        (tmp_path / "quests-photos.json").unlink()
+        assert await exporter.export() is False
+        assert (tmp_path / "quests-photos.json").exists()
 
     async def test_matching_meta_corrupt_payload_rewrites(self, tmp_path):
         import json
