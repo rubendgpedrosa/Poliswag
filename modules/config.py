@@ -58,10 +58,11 @@ class Config:
         for part in os.environ.get("SHINY_ALERT_USER_IDS", "").split(",")
         if part.strip()
     ] or [MY_ID]
-    # Shiny spawn alerts and link-result DMs (modules/shiny_alerts.py). Off
-    # stops delivery only: private channels, !shiny and the odds/availability
-    # ticks keep running. The watermark keeps advancing, so switching it back
-    # on does not replay the spawns of the days it was off.
+    # Shiny spawn alerts and link-result DMs (modules/shiny_alerts.py), and the
+    # daily leaderboard (modules/shiny_leaderboard.py). Off stops delivery
+    # only: private channels, !shiny and the odds/availability ticks keep
+    # running. The watermark keeps advancing, so switching it back on does not
+    # replay the spawns of the days it was off.
     SHINY_ALERTS_ENABLED = os.environ.get("SHINY_ALERTS_ENABLED", "true").lower() in (
         "true",
         "1",

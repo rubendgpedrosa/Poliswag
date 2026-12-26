@@ -17,7 +17,8 @@ services:
       - .:/app
       - ./logs:/app/logs
       # Quests and the Pokédex are part of the hub app since 2026-10-04; it
-      # serves these folders at /quests-data and /pokedex-data.
+      # serves these folders at /quests-data and /pokedex-data. The bot gets
+      # nothing else of the site: its .env.local holds the site's passwords.
       - /root/PoGoLeiria/apps/landing/public/quests-data:/pogo-public
       - /root/PoGoLeiria/apps/landing/public/pokedex-data:/dex-public
       - /root/.android:/root/.android:ro
@@ -29,9 +30,6 @@ services:
       # PoliSnatch submit key (host: `polisnatch-dist jobs-key` writes it).
       # Read per call, never put in the environment or a log line.
       - /etc/poliswag/secrets:/etc/poliswag/secrets:ro
-      # The site's own feature flags: SHINY_MAP_ENABLED there decides whether
-      # the prediction leaderboard may run at all. Read-only, small file.
-      - /root/PoGoLeiria/apps/landing:/etc/pogoleiria/landing:ro
     env_file:
       - .env
     networks:

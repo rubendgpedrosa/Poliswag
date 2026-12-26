@@ -17,33 +17,6 @@ from modules.config import Config
 from modules.http_client import get_session
 
 LISBON = ZoneInfo("Europe/Lisbon")
-SITE_ENV = Path("/etc/pogoleiria/landing/.env.local")
-
-
-def predictions_enabled() -> bool:
-    """Whether the site is still predicting shinies.
-
-    The roll stopped predicting when the game changed how shinies are decided;
-    the site turned it off with SHINY_MAP_ENABLED=0 in its .env.local. The
-    leaderboard is built on that same prediction, so it reads the same switch
-    instead of carrying a second opinion. Read every tick: flipping the file is
-    the whole operation, no image rebuild involved. A missing file is treated as
-    "on", so losing the mount cannot silently disable a working feature.
-    """
-    try:
-        for line in SITE_ENV.read_text(encoding="utf-8").splitlines():
-            name, _, value = line.partition("=")
-            if name.strip() == "SHINY_MAP_ENABLED":
-                return value.strip().strip('"').strip("'") not in (
-                    "0",
-                    "false",
-                    "False",
-                )
-    except OSError:
-        return True
-    return True
-
-
 ASSETS = Path(__file__).resolve().parent.parent / "templates/shiny-leaderboard"
 # sRGB equivalents of packages/ui/src/tokens.css (PoGoLeiria platform).
 BG = "#01040a"
@@ -507,8 +480,8 @@ class ShinyLeaderboard:
     async def tick(self, now=None):
         if not Config.SHINY_LEADERBOARD_ENABLED:
             return
-        if not predictions_enabled():
-            # Shiny predictions are off site-wide; there is nothing to rank.
+        if not Config.SHINY_ALERTS_ENABLED:
+            # The Shiny feature is off; there is no prediction to rank.
             return
         local = (now or datetime.now(LISBON)).astimezone(LISBON)
         if local.hour < 9:

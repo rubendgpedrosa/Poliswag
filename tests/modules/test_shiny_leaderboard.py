@@ -16,10 +16,7 @@ from tests.fakes import FakeHandle
 @pytest.fixture
 def delivery(monkeypatch):
     monkeypatch.setattr(Config, "SHINY_LEADERBOARD_ENABLED", True)
-    # The schedule also honours the site's SHINY_MAP_ENABLED switch; the tests
-    # below that are about the clock and the delivery force it on. The switch
-    # itself has its own tests, which override this.
-    monkeypatch.setattr("modules.shiny_leaderboard.predictions_enabled", lambda: True)
+    monkeypatch.setattr(Config, "SHINY_ALERTS_ENABLED", True)
     bot = SimpleNamespace(
         db=SimpleNamespace(
             get_data_from_database=AsyncMock(
@@ -347,30 +344,11 @@ def test_top_15_limits_only_display_preserving_full_totals_and_average(drawn_tex
 
 
 async def test_scheduled_board_stops_when_predictions_are_off(delivery, monkeypatch):
-    # The site turned the shiny roll off (SHINY_MAP_ENABLED=0) because the game
-    # changed how shinies are decided; the board has nothing left to rank.
-    monkeypatch.setattr("modules.shiny_leaderboard.predictions_enabled", lambda: False)
+    # The Shiny feature is off because the game changed how shinies are
+    # decided; the board has nothing left to rank.
+    monkeypatch.setattr(Config, "SHINY_ALERTS_ENABLED", False)
     await delivery.tick(datetime(2026, 10, 13, 10, tzinfo=ZoneInfo("Europe/Lisbon")))
     delivery.send.assert_not_awaited()
-
-
-def test_the_site_flag_decides(tmp_path, monkeypatch):
-    from modules import shiny_leaderboard
-
-    site = tmp_path / ".env.local"
-    monkeypatch.setattr(shiny_leaderboard, "SITE_ENV", site)
-
-    site.write_text("SHINY_MAP_ENABLED=0\n", encoding="utf-8")
-    assert shiny_leaderboard.predictions_enabled() is False
-
-    site.write_text("SHINY_MAP_ENABLED=1\n", encoding="utf-8")
-    assert shiny_leaderboard.predictions_enabled() is True
-
-    site.write_text("# no flag here\n", encoding="utf-8")
-    assert shiny_leaderboard.predictions_enabled() is True
-
-    site.unlink()
-    assert shiny_leaderboard.predictions_enabled() is True
 
 
 def reading_bot(channel):

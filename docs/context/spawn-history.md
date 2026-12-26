@@ -52,9 +52,11 @@ Golbat still retains, but does not imply complete coverage before capture starts
 `SHINY_LEADERBOARD_ENABLED=1` enables a separate, one-minute task in the
 SpawnHistory cog. At or after 09:00 Europe/Lisbon, `modules/shiny_leaderboard.py`
 calculates the preceding 24 hours, renders a PNG with the bundled PoGoLeiria
-mark and fonts, and sends it to `CONVIVIO_CHANNEL_ID`. It also requires the
-site's `SHINY_MAP_ENABLED` switch to be enabled; when predictions are off, the
-automatic report does not run. The optional shundo board goes to `MY_ID`.
+mark and fonts, and sends it to `CONVIVIO_CHANNEL_ID`. It also requires
+`SHINY_ALERTS_ENABLED`, the bot's switch for the Shiny feature; when it is off, the
+automatic report does not run. The bot does not read the site's `SHINY_MAP_ENABLED`
+(until 2026-12-26 it did, and for that it could open the whole site folder). When the
+Shiny feature starts again, set both switches. The optional shundo board goes to `MY_ID`.
 No agent, LLM or image-generation API is invoked. Discord avatars come from community
 profiles; failed downloads fall back to initials.
 
