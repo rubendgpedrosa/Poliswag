@@ -222,3 +222,46 @@ async def test_bot_starts_when_poracle_is_unavailable_and_recovers(mocker):
         await bot.poracle_db.unit(lambda conn: None)
     assert await bot.poracle_db.unit(lambda conn: "recovered") == "recovered"
     assert connect_unit.call_count == 2
+
+
+async def _invoke(monkeypatch, command, text):
+    """Run `!command text` through discord.py, up to the error handler."""
+    from discord.ext import commands
+    from discord.ext.commands.view import StringView
+
+    monkeypatch.setattr(
+        commands.Bot, "on_command_error", default := AsyncMock(name="default")
+    )
+    bot = Poliswag.__new__(Poliswag)
+    bot._checks = []
+    view = StringView(text)
+    ctx = commands.Context(message=MagicMock(), bot=bot, view=view, command=command)
+    ctx.send = AsyncMock()
+    with pytest.raises(commands.CommandError) as raised:
+        await command.prepare(ctx)
+    await bot.on_command_error(ctx, raised.value)
+    return ctx.send, default
+
+
+@pytest.mark.parametrize("text", ["sete", '"sete'])
+async def test_a_wrong_argument_gets_the_usage(monkeypatch, text):
+    from cogs.pokedex import Pokedex
+
+    command = Pokedex(MagicMock()).resumo
+    send, default = await _invoke(monkeypatch, command, text)
+    description = send.await_args.kwargs["embed"].description
+    assert "`!resumo [dias=1]`" in description and "`!help resumo`" in description
+    default.assert_not_awaited()
+
+
+async def test_a_refused_command_stays_silent(monkeypatch):
+    # The checks run before the arguments: no usage of a command that is not theirs.
+    from discord.ext import commands
+
+    async def track(ctx, *, search_string):
+        pass
+
+    command = commands.Command(track, checks=[lambda ctx: False])
+    send, default = await _invoke(monkeypatch, command, "")
+    send.assert_not_awaited()
+    default.assert_awaited_once()

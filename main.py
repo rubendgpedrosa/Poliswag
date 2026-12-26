@@ -200,6 +200,29 @@ class Poliswag(commands.Bot):
             return
         await self.invoke(ctx)
 
+    async def on_command_error(self, ctx, error):
+        """Say how to write a command whose argument is missing or wrong.
+
+        The checks run before the arguments are read, so nobody learns here of
+        a command that is not theirs.
+        """
+        answered = ctx.command is not None and (
+            ctx.command.has_error_handler()
+            or (ctx.cog is not None and ctx.cog.has_error_handler())
+        )
+        if not isinstance(error, commands.UserInputError) or answered:
+            await super().on_command_error(ctx, error)
+            return
+        name = ctx.command.qualified_name
+        await ctx.send(
+            embed=status_embed(
+                "❌ Não percebi o comando",
+                f"Escreve `!{name} {ctx.command.signature}`.\n"
+                f"Para saber mais: `!help {name}`.",
+            ),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
     def area_quest_command(self, name):
         """The one-word quest command for an active area key, or None."""
         name = (name or "").lower()
