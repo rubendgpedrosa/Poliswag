@@ -353,8 +353,12 @@ class Worker:
         with (self.root / "worker.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.recover()
+            prune_at = 0
             while not STOPPING:
                 self.heartbeat()
+                if time.monotonic() >= prune_at:
+                    self.public_jobs.prune()
+                    prune_at = time.monotonic() + 3600
                 for job in reversed(self.public_jobs.list(0)):
                     if STOPPING:
                         break

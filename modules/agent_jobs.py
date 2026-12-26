@@ -9,6 +9,7 @@ separate files so neither overwrites the other.
 import json
 import os
 import re
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -16,6 +17,8 @@ from pathlib import Path
 PROVIDERS = {"claude": "claude", "codex": "codex", "openai": "codex"}
 TERMINAL = {"completed", "failed", "cancelled", "interrupted"}
 MAX_PROMPT = 12000
+# The bot reads an answer within a minute; the rest is only for a look back.
+KEEP_SECONDS = 7 * 86400
 
 
 def write_json(path, value):
@@ -106,6 +109,16 @@ class AgentJobs:
             except ValueError:
                 continue
         return sorted(jobs, key=lambda j: j["created"], reverse=True)
+
+    def prune(self):
+        """Delete the job directories that nothing changed for KEEP_SECONDS."""
+        cutoff = time.time() - KEEP_SECONDS
+        for path in self.root.iterdir():
+            if (
+                re.fullmatch(r"[0-9a-f]{12}", path.name)
+                and path.stat().st_mtime < cutoff
+            ):
+                shutil.rmtree(path, ignore_errors=True)
 
     def cancel(self, job_id, owner_id):
         job = self.get(job_id, owner_id)

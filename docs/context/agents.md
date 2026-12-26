@@ -139,7 +139,8 @@ The worker's owner-job half went the same day: the per-job Git worktrees, the
 (`modules/agent_jobs.py`), because the public path falls back to them when
 Hermiswag does not answer (see "Execution and boundaries"). Old owner job
 directories in `logs/agent-jobs/` and worktrees in
-`/root/worktrees/poliswag-agent/` were left for manual review.
+`/root/worktrees/poliswag-agent/` were left for manual review. The age rule of
+the queue does not touch them.
 
 ## Public mentions
 
@@ -237,8 +238,7 @@ waiting public calls per bot, 45-second execution timeout, 55-second bot wait, 3
 wait, bounded output and 60-second error backoff (for the worker only, not for Hermiswag). Queued requests expire after
 35 seconds; timeout/cancellation marks them cancelled. A busy worker gives an
 immediate local fallback. No raw CLI output or error details are retained for
-public runs; request/result queue artifacts follow the existing manual retention
-policy. Restart recovery interrupts unfinished public jobs without replay.
+public runs. The worker deletes a job directory 7 days after its last change. Restart recovery interrupts unfinished public jobs without replay.
 
 No accounts, device/worker details, shiny tables, analytics, code, configuration,
 environment, credentials or implementation information enters public replies.
@@ -314,8 +314,9 @@ systemctl enable --now poliswag-agent.service
 
 Check `systemctl status poliswag-agent` / `journalctl -u poliswag-agent`.
 Disable with `systemctl disable --now poliswag-agent`; public tags then get the
-local fallback replies when Hermiswag does not answer. Job directories are
-never deleted automatically.
+local fallback replies when Hermiswag does not answer. The worker deletes job
+directories in `public/` that are older than 7 days (`AgentJobs.prune`, at its
+start and each hour; 2026-12-26).
 
 
 ## Hermiswag (public agent, since 2026-11-08)

@@ -1,8 +1,9 @@
+import os
 import time
 
 import pytest
 
-from modules.agent_jobs import AgentJobs, write_json
+from modules.agent_jobs import KEEP_SECONDS, AgentJobs, write_json
 
 
 @pytest.fixture
@@ -48,6 +49,18 @@ def test_queue_limit_and_cancel_preserve_request(queue):
     queue.cancel(jobs[0]["id"], 123)
     assert (queue.directory(jobs[0]["id"]) / "cancel").exists()
     assert queue.get(jobs[0]["id"], 123)["prompt"] == "fix"
+
+
+def test_prune_deletes_only_old_job_directories(queue):
+    old, fresh = submit(queue)["id"], submit(queue)["id"]
+    (queue.root / "notes").mkdir()
+    long_ago = time.time() - KEEP_SECONDS - 60
+    for name in (old, "notes", "worker.json"):
+        os.utime(queue.root / name, (long_ago, long_ago))
+    queue.prune()
+    assert sorted(p.name for p in queue.root.iterdir()) == sorted(
+        [fresh, "notes", "worker.json"]
+    )
 
 
 @pytest.mark.parametrize("prompt", [" ", "x" * 12001])
