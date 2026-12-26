@@ -266,6 +266,16 @@ question for it or someone actually talking to it (owner, 2026-11-13). Any
 question-looking team message there (`looks_like_question`) takes the same gate
 at once, with no wait: moderação is not in the unanswered-questions pass. Mentions are disabled on every reply.
 
+**Daily limit (2026-12-26).** The community can start at most 150 AI runs in one
+Lisbon day (`modules/ai_budget.py`, `RUNS_PER_DAY`; count in `state/ai-runs.json`).
+Tags, follow-ups, open questions, the untagged moderation talk and the learning
+batches count. The busiest day since 11 November had 45 runs, and a normal day has
+6. After the limit, a tag gets one short answer (`LIMIT_REPLY`); the other runs
+stop without a message, and learning continues the next day. The owner's questions
+do not count and always run. The log gets one ERROR when the limit is reached, so
+the daily error digest shows it. A question that Hermiswag does not answer counts
+one time, also when the worker answers it. `!sorteio campfire` is not in the count.
+
 ## Execution and boundaries
 
 The host worker only runs the public fallback above. Its queue is

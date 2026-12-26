@@ -34,7 +34,7 @@ Discord bot (`discord.py`) for the **PoGoLeiria** Pokémon GO community (Leiria 
 | `account_monitor.py` / `lure_watcher.py` | Dragonite account image; live lure count for presence. |
 | `poracle_client.py` | Async Poracle-NG REST client; `PoracleError` on failure. |
 | `tracker_store.py` / `role_manager.py` / `mega_exporter.py` | `tracked_quest_reward` CRUD; legacy role panel; mega sprites. |
-| `hermes_client.py` / `public_conversation.py` / `conversation_model.py` / `permissions.py` / `help_command.py` / `dm_policy.py` | Public tag replies (Hermiswag first; the agent worker's Codex Luna low as fallback; public map data), audiences/help gating, DM policy. See `agents.md`. |
+| `hermes_client.py` / `ai_budget.py` / `public_conversation.py` / `conversation_model.py` / `permissions.py` / `help_command.py` / `dm_policy.py` | Public tag replies (Hermiswag first; the agent worker's Codex Luna low as fallback; public map data), the daily AI limit, audiences/help gating, DM policy. See `agents.md`. |
 | `page_view_stats.py` / `trade_stats.py` / `tracking_health.py` / `migrations.py` | Landing analytics, trade aggregates, traffic-silence log, startup migrations. |
 | `image_generator.py` / `embeds.py` / `utility.py` / `locale_pt.py` | imgkit cards, embed builders, logging/Lisbon time, PT date names. |
 

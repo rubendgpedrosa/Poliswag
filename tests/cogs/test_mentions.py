@@ -307,6 +307,27 @@ async def test_owner_general_dm_mention_routes_to_private_chat(cog):
     assert cog.public.model.jobs.list(0) == []
 
 
+async def test_the_daily_ai_limit_answers_members_and_spares_the_owner(cog):
+    cog.public.reply = AsyncMock(return_value="resposta")
+    cog.hermiswag.ask = AsyncMock()
+    # The day's community runs are used up.
+    cog.runs.take = lambda owner=False: owner
+    member = ctx("<@456> melhor counter do Mewtwo?")
+    assert await cog.handle(member)
+    assert "limite diário" in member.reply.call_args.args[0]
+    cog.public.reply.assert_not_awaited()
+
+    owner = ctx("<@456> melhor counter do Mewtwo?", owner=True)
+    assert await cog.handle(owner)
+    assert owner.reply.call_args.args[0] == "resposta"
+
+    # Nobody asked: no model and no message.
+    question = MagicMock()
+    assert not await cog._answer_open_question(MagicMock(), question, [])
+    cog.hermiswag.ask.assert_not_awaited()
+    question.reply.assert_not_called()
+
+
 async def test_missing_mentions_cog_does_not_greet_nonowner_in_dm(monkeypatch):
     import main
 

@@ -9,6 +9,7 @@ import discord
 from discord.ext import commands, tasks
 
 from modules import reply_images, scan_areas
+from modules.ai_budget import LIMIT_REPLY, DailyRuns
 from modules.config import Config
 from modules.conversation_model import (
     AGENT_INSTRUCTIONS,
@@ -125,6 +126,7 @@ class Mentions(commands.Cog):
         )
         self.dumps = PublicDumps(poliswag.scanner_db, self.public.map_context)
         self.limiter = MentionLimiter()
+        self.runs = DailyRuns(poliswag.utility.log_to_file)
 
     async def handle(self, ctx):
         message = ctx.message
@@ -198,6 +200,9 @@ class Mentions(commands.Cog):
             # 2026-11-13).
             await self.staff_unprompted(ctx, text, history)
             return True
+        if text and not self.runs.take(owner=is_owner(ctx)):
+            await self.respond(ctx, LIMIT_REPLY)
+            return True
         images = []
         try:
             # Map data (5 s) plus the model wait (PUBLIC_WAIT_SECONDS) and a margin.
@@ -239,6 +244,8 @@ class Mentions(commands.Cog):
         # The follow-up pass must not weigh this message a second time.
         self.followup_handled.add(ctx.message.id)
         if not self.active.staff_allowed(ctx.channel.id):
+            return
+        if not self.runs.take(owner=is_owner(ctx)):
             return
         payload = {
             "text": text[:2000],
@@ -378,7 +385,9 @@ class Mentions(commands.Cog):
             for m in new
             if (m.content or "").strip()
         ]
-        if not lines:
+        if not lines or not self.runs.take(
+            owner=self.active.partner(channel.id) == Config.MY_ID
+        ):
             return
         payload = {
             "text": "\n".join(lines)[:2000],
@@ -416,6 +425,8 @@ class Mentions(commands.Cog):
         await self.poliswag.wait_until_ready()
 
     async def _answer_open_question(self, channel, message, following):
+        if not self.runs.take():
+            return False
         text = named_mentions(message.content or "", message).strip()
         history = []
         for item in following:
@@ -487,6 +498,8 @@ class Mentions(commands.Cog):
                         author = "Poliswag" if own else speaker_name(item.author)
                         lines.append((author, text, item.id))
                 for prompt, last_id in batches(channel.name, lines):
+                    if not self.runs.take():
+                        return  # the rest is still new in six hours
                     answer = await self.hermiswag.ask(
                         "hermiswag:learning", LEARN_INSTRUCTIONS, prompt, timeout=180
                     )
