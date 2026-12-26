@@ -173,7 +173,9 @@ def _cog(users, row=None, author_bot=False, changed=1, trainers=(), burst=()):
     message.reactions = [other, reaction]
     message.guild.chunked = True
     message.guild.get_member = MagicMock(
-        side_effect=lambda uid: None if uid == 404 else object()
+        side_effect=lambda uid: (
+            None if uid == 404 else SimpleNamespace(display_name=f"Nome {uid}")
+        )
     )
     message.reply = AsyncMock(return_value=SimpleNamespace(id=888))
     message.delete = AsyncMock()
@@ -348,6 +350,43 @@ async def test_reroll_without_exclusion_and_with_it():
     assert _calls(bot, giveaways.REROLL_SQL) == [
         ("[8]", "[7]", 2, GIVEAWAY, REVIEW, "[7]")
     ]
+
+
+async def test_with_several_names_only_the_chosen_one_leaves():
+    row = _review_row(pending_ids='[7, "Nuno", 9]', winners=3)
+    view = Giveaways._review_view(row, _cog([])[2].guild)
+    (select,) = [c for c in view.children if isinstance(c, discord.ui.Select)]
+    assert select.custom_id == f"sorteio:exclude:{GIVEAWAY}"
+    assert [(o.label, o.value) for o in select.options] == [
+        ("Nome 7", "7"),
+        ("Nuno", "Nuno"),
+        ("Nome 9", "9"),
+    ]
+    buttons = [c.label for c in view.children if isinstance(c, discord.ui.Button)]
+    assert buttons == ["Publicar", "Repetir", "Cancelar"]
+
+    row["campfire_names"] = json.dumps(["Nuno"])
+    cog, bot, _, _ = _cog([_user(7), _user(8), _user(9)], row=row)
+    interaction = _interaction(MOD, "exclude")
+    interaction.data["values"] = ["7"]
+    await cog.on_interaction(interaction)
+    # Nuno and 9 stay; 8 is the only one left to take the place of 7.
+    assert _calls(bot, giveaways.REROLL_SQL) == [
+        ('["Nuno", 9, 8]', "[7]", 4, GIVEAWAY, REVIEW, row["pending_ids"])
+    ]
+    footer = interaction.message.edit.call_args.kwargs["embed"].footer.text
+    assert "Nome 7" in footer and "Nome 9" not in footer
+
+
+async def test_the_old_button_with_several_names_asks_who():
+    row = _review_row(pending_ids="[7, 9]", winners=2)
+    cog, bot, _, _ = _cog([_user(7), _user(8), _user(9)], row=row)
+    interaction = _interaction(MOD, "exclude")
+    await cog.on_interaction(interaction)
+    assert _calls(bot, giveaways.REROLL_SQL) == []
+    assert "Escolhe" in interaction.followup.send.call_args.args[0]
+    view = interaction.message.edit.call_args.kwargs["view"]
+    assert any(isinstance(c, discord.ui.Select) for c in view.children)
 
 
 async def test_members_cannot_press_and_old_reviews_are_dead():

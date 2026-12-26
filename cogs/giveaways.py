@@ -13,7 +13,8 @@ moderação, sem prazo, com quatro botões:
   pode fazer (os mods, se foi o Poliswag a escrevê-lo). Há sempre uma só
   resposta pública: ao publicar um reroll, a anterior é apagada.
 - Repetir: tira outro nome; quem saiu pode voltar a sair numa próxima vez.
-- Repetir sem este: tira outro e exclui quem saiu (já tem o prémio).
+- Repetir sem este: tira outro e exclui quem saiu (já tem o prémio). Com
+  vários nomes é uma lista: sai só quem o mod escolhe, e os outros ficam.
 - Cancelar: para tudo.
 
 `!sorteio reroll` abre uma nova revisão depois de publicado, para substituir
@@ -278,10 +279,9 @@ class Giveaways(commands.Cog):
             self._log("no moderation channel for the review", "ERROR")
             return None
         embed = self._review_embed(row, message, pool, ids, duplicates)
-        can_publish = bool(giveaways.entries(row.get("pending_ids")))
         review = await channel.send(
             embed=embed,
-            view=self._review_view(row, can_publish=can_publish),
+            view=self._review_view(row, message.guild),
             allowed_mentions=_NO_PINGS,
         )
         await self.poliswag.db.execute_query_to_database(
@@ -339,8 +339,14 @@ class Giveaways(commands.Cog):
                 if winners
                 else ""
             )
-            + ". **Repetir** tira outro nome; **Repetir sem este** também o "
-            "exclui (já tem o prémio). Nada é publicado sem um clique."
+            + (
+                ". **Repetir** tira outros nomes para todos; **Repetir sem…** troca "
+                "só quem escolheres e exclui-o (já tem o prémio)"
+                if len(pending) > 1
+                else ". **Repetir** tira outro nome; **Repetir sem este** também o "
+                "exclui (já tem o prémio)"
+            )
+            + ". Nada é publicado sem um clique."
         )
         title = "🔁 Novo vencedor: confirmar" if winners else "🎟️ Sorteio: confirmar"
         embed = status_embed(title, "\n".join(lines))
@@ -349,8 +355,9 @@ class Giveaways(commands.Cog):
         return embed
 
     @staticmethod
-    def _review_view(row, can_publish=True):
+    def _review_view(row, guild):
         message_id = int(row["message_id"])
+        pending = giveaways.entries(row.get("pending_ids"))
         view = discord.ui.View(timeout=None)
         for action, label, style in (
             ("publish", "Publicar", discord.ButtonStyle.success),
@@ -358,12 +365,28 @@ class Giveaways(commands.Cog):
             ("exclude", "Repetir sem este", discord.ButtonStyle.secondary),
             ("stop", "Cancelar", discord.ButtonStyle.danger),
         ):
+            if action == "exclude" and len(pending) > 1:
+                continue
             view.add_item(
                 discord.ui.Button(
                     label=label,
                     style=style,
                     custom_id=f"{_PREFIX}:{action}:{message_id}",
-                    disabled=action == "publish" and not can_publish,
+                    disabled=action == "publish" and not pending,
+                )
+            )
+        if len(pending) > 1:
+            view.add_item(
+                discord.ui.Select(
+                    placeholder="Repetir sem…",
+                    custom_id=f"{_PREFIX}:exclude:{message_id}",
+                    options=[
+                        discord.SelectOption(
+                            label=_plain_name(entry, guild)[:100],
+                            value=str(entry)[:100],
+                        )
+                        for entry in pending
+                    ],
                 )
             )
         return view
@@ -490,12 +513,26 @@ class Giveaways(commands.Cog):
             return
 
         # reroll / exclude
+        leaving = pending
+        if action == "exclude" and len(pending) > 1:
+            chosen = (interaction.data or {}).get("values") or []
+            leaving = [p for p in pending if str(p)[:100] in chosen]
+            if not leaving:
+                # Uma revisão de antes da lista: o botão antigo tirava todos.
+                await interaction.message.edit(
+                    view=self._review_view(row, message.guild)
+                )
+                await self._whisper(interaction, "Escolhe na lista quem sai.")
+                return
+        staying = [p for p in pending if p not in leaving]
         message, pool, ids, duplicates = await self.entries(row, message)
         excluded = giveaways.entries(row.get("excluded_ids"))
         if action == "exclude":
-            excluded = excluded + [p for p in pending if p not in excluded]
-        count = len(pending) or (1 if winners else int(row.get("winners") or 1))
-        new = giveaways.pick(pool, count, exclude=winners + excluded, avoid=pending)
+            excluded = excluded + [p for p in leaving if p not in excluded]
+        count = len(leaving) or (1 if winners else int(row.get("winners") or 1))
+        new = staying + giveaways.pick(
+            pool, count, exclude=winners + excluded + staying, avoid=leaving
+        )
         if action == "reroll" and pending and set(new) == set(pending):
             await self._whisper(interaction, "Não há mais ninguém para tirar.")
             return
@@ -521,14 +558,15 @@ class Giveaways(commands.Cog):
             "pending_ids": giveaways.dump(new),
             "excluded_ids": giveaways.dump(excluded),
         }
+        gone = ", ".join(_plain_name(p, message.guild) for p in leaving)
         footer = (
-            f"🚫 {user.display_name} excluiu quem tinha saído e repetiu."
+            f"🚫 {user.display_name} excluiu {gone} e repetiu."
             if action == "exclude"
             else f"🔁 Repetido por {user.display_name}."
         )
         await interaction.message.edit(
             embed=self._review_embed(row, message, pool, ids, duplicates, footer),
-            view=self._review_view(row, can_publish=bool(new)),
+            view=self._review_view(row, message.guild),
         )
 
     async def _stop(self, interaction, row):
@@ -1088,6 +1126,12 @@ def _media_type(attachment):
         ".webp": "image/webp",
     }.get(Path(attachment.filename or "").suffix.lower())
     return guessed
+
+
+def _plain_name(entry, guild):
+    """Um participante sem menção nem markdown: opções de lista e rodapés."""
+    member = guild and isinstance(entry, int) and guild.get_member(entry)
+    return member.display_name if member else str(entry)
 
 
 def _describe(entry):
