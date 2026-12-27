@@ -875,6 +875,15 @@ class TestCheckQuestScanProgress:
         cog.poliswag.QUEST_CHANNEL.send.assert_awaited_once()
         assert cog.poliswag.quest_scanning_message is not None
 
+    async def test_failed_start_message_lets_go_of_the_results_of_yesterday(self, cog):
+        yesterday = MagicMock(edit=AsyncMock())
+        cog.poliswag.quest_scanning_message = yesterday
+        cog.poliswag.scanner_manager.is_day_change.return_value = True
+        cog.poliswag.QUEST_CHANNEL.send.side_effect = OSError("Discord")
+        with pytest.raises(OSError):
+            await cog._check_quest_scan_progress()
+        assert cog.poliswag.quest_scanning_message is None
+
     async def test_find_message_called_when_none(self, cog):
         cog.poliswag.scanner_manager.is_day_change.return_value = False
         cog.poliswag.quest_scanning_message = None

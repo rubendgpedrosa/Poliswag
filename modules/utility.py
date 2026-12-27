@@ -249,15 +249,18 @@ class Utility:
         if channel is None:
             return None
         try:
-            from datetime import timedelta, timezone
-
-            cutoff = datetime.now(timezone.utc) - timedelta(hours=25)
+            # Today only: yesterday's message holds the results of that day.
+            midnight = datetime.combine(
+                datetime.now(ZoneInfo("Europe/Lisbon")),
+                time(),
+                ZoneInfo("Europe/Lisbon"),
+            )
             async for message in channel.history(limit=100):
                 if (
                     message.author == self.poliswag.user
                     and message.embeds
                     and "SCAN DE QUESTS" in message.embeds[0].title.upper()
-                    and message.created_at >= cutoff
+                    and message.created_at >= midnight
                 ):
                     return message
             return None

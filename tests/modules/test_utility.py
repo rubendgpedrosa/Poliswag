@@ -9,7 +9,7 @@ fast and isolated from the filesystem.
 import asyncio
 import logging
 import logging.handlers
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
@@ -366,19 +366,32 @@ class TestFindQuestScanningMessage:
         assert await util.find_quest_scanning_message(None) is None
 
     async def test_finds_matching_message_from_today(self, util, mocker):
-        from datetime import timedelta, timezone
+        from datetime import timezone
 
         embed = MagicMock()
         embed.title = "SCAN DE QUESTS — Leiria"
         match = MagicMock()
         match.author = util.poliswag.user
         match.embeds = [embed]
-        # created_at must be timezone-aware (as Discord always provides) and within 25 h
-        match.created_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        # created_at must be timezone-aware (as Discord always provides)
+        match.created_at = datetime.now(timezone.utc)
         channel = MagicMock()
         channel.history = MagicMock(return_value=_AsyncMessageIter([match]))
         result = await util.find_quest_scanning_message(channel)
         assert result is match
+
+    async def test_the_results_of_yesterday_are_not_the_message_of_today(self, util):
+        from zoneinfo import ZoneInfo
+
+        lisbon = ZoneInfo("Europe/Lisbon")
+        midnight = datetime.combine(datetime.now(lisbon), datetime.min.time(), lisbon)
+        embed = MagicMock()
+        embed.title = "✅ SCAN DE QUESTS CONCLUÍDO!"
+        old = MagicMock(author=util.poliswag.user, embeds=[embed])
+        old.created_at = midnight - timedelta(minutes=1)
+        channel = MagicMock()
+        channel.history = MagicMock(return_value=_AsyncMessageIter([old]))
+        assert await util.find_quest_scanning_message(channel) is None
 
     async def test_returns_none_when_author_differs(self, util):
         today = datetime.now().date()

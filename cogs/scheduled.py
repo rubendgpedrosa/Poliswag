@@ -697,6 +697,8 @@ class Scheduled(commands.Cog):
         day_changed = await self.poliswag.scanner_manager.is_day_change()
         if day_changed:
             self.poliswag.scanner_status.reset_quest_plateau()
+            # If this post fails, the progress starts a new message: yesterday's keeps its results.
+            self.poliswag.quest_scanning_message = None
             self.poliswag.quest_scanning_message = (
                 await self.poliswag.QUEST_CHANNEL.send(
                     embed=build_embed(
