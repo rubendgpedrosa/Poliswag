@@ -4,6 +4,8 @@ pokemongo.com news and new commits in holoholo-text and pogo_assets, and every 1
 Play Store version (modules.game_sources). Everything goes to the owner's
 DM, or to KNOWN_ISSUES_CHANNEL_ID when it is set."""
 
+from collections import defaultdict
+
 import aiohttp
 import discord
 from discord.ext import commands, tasks
@@ -13,6 +15,7 @@ from modules.config import Config
 from modules.http_client import get_session
 from modules.owner_alert import notify_owner
 from modules.state_store import StateFile
+from modules.utility import FailureStreak, describe_error
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; PoGoLeiria-KnownIssues/1.0)"}
 
@@ -20,9 +23,22 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; PoGoLeiria-KnownIssues/1.0)"
 class KnownIssues(commands.Cog):
     def __init__(self, poliswag):
         self.poliswag = poliswag
-        self.state = StateFile("known-issues")
-        self.sources_state = StateFile("game-sources")
+        log = poliswag.utility.log_to_file
+        self.state = StateFile("known-issues", log)
+        self.sources_state = StateFile("game-sources", log)
         self.failures = 0
+        self.streaks = defaultdict(lambda: FailureStreak(5))
+
+    def _note(self, source, error=None):
+        """Count a source's failures in a row and log the fifth: a page that
+        changed its format must not go quiet. No error: it works again."""
+        if error is None:
+            self.streaks[source].reset()
+        elif self.streaks[source].fail():
+            self.poliswag.utility.log_to_file(
+                f"Game watcher: {source} failing: {describe_error(error)}",
+                "ERROR",
+            )
 
     async def cog_load(self):
         if Config.IS_PRODUCTION:
@@ -59,6 +75,7 @@ class KnownIssues(commands.Cog):
                 )
             return
         self.failures = 0
+        self._note("article text", None if article else ValueError("not readable"))
         urls = dict(ids)
         events, state = known_issues.decide(
             self.state.load(), [i for i, _ in ids], newest_id, article
@@ -105,19 +122,21 @@ class KnownIssues(commands.Cog):
         posts = []
         try:
             news = game_sources.parse_news(await self._get(game_sources.NEWS_URL))
-            if news:
-                fresh, state["news"] = game_sources.unseen(state.get("news"), news)
-                for slug in fresh[:5]:
-                    url = game_sources.NEWS_BASE + slug
-                    try:
-                        title = game_sources.parse_title(await self._get(url))
-                    except Exception:
-                        title = None
-                    posts.append(
-                        ("Notícia nova do Pokémon GO", f"**{title or slug}**\n{url}")
-                    )
-        except Exception:
-            pass
+            if not news:
+                raise ValueError("no news on the page")
+            fresh, state["news"] = game_sources.unseen(state.get("news"), news)
+            for slug in fresh[:5]:
+                url = game_sources.NEWS_BASE + slug
+                try:
+                    title = game_sources.parse_title(await self._get(url))
+                except Exception:
+                    title = None
+                posts.append(
+                    ("Notícia nova do Pokémon GO", f"**{title or slug}**\n{url}")
+                )
+            self._note("news")
+        except Exception as error:
+            self._note("news", error)
         for repo, key, label in game_sources.REPOS:
             try:
                 async with get_session().get(
@@ -128,7 +147,7 @@ class KnownIssues(commands.Cog):
                     response.raise_for_status()
                     commits = game_sources.parse_commits(await response.json())
                 if not commits:
-                    continue
+                    raise ValueError("no commits in the answer")
                 messages = dict(commits)
                 fresh, state[key] = game_sources.unseen(
                     state.get(key), [sha for sha, _ in commits]
@@ -141,14 +160,17 @@ class KnownIssues(commands.Cog):
                             f"{game_sources.commit_url(repo, sha)}",
                         )
                     )
-            except Exception:
-                pass
+                self._note(repo)
+            except Exception as error:
+                self._note(repo, error)
         if self.sources.current_loop % 2 == 0:
             try:
                 version = game_sources.parse_play_version(
                     await self._get(game_sources.PLAY_URL)
                 )
-                if version and version != state.get("play"):
+                if not version:
+                    raise ValueError("no version on the page")
+                if version != state.get("play"):
                     if state.get("play"):
                         text = f"**{version}** (era {state['play']})"
                         working = getattr(
@@ -164,8 +186,9 @@ class KnownIssues(commands.Cog):
                             text += f"\nO scanner corre com {current}."
                         posts.append(("Nova versão do Pokémon GO na Play Store", text))
                     state["play"] = version
-            except Exception:
-                pass
+                self._note("Play Store")
+            except Exception as error:
+                self._note("Play Store", error)
         for title, text in posts:
             await self.send(title, text)
         self.sources_state.save(state)
