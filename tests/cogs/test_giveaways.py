@@ -144,7 +144,9 @@ def _row(**extra):
     return row
 
 
-def _cog(users, row=None, author_bot=False, changed=1, trainers=(), burst=()):
+def _cog(
+    users, row=None, author_bot=False, changed=1, trainers=(), burst=(), recent=()
+):
     bot = MagicMock()
     bot.utility.log_to_file = MagicMock()
     bot.ADMIN_USERS_IDS = [str(MOD)]
@@ -155,6 +157,8 @@ def _cog(users, row=None, author_bot=False, changed=1, trainers=(), burst=()):
             return [{"discord_id": d, "trainer_name": n} for d, n in trainers]
         if query == giveaways.SELECT_SQL:
             return [row] if row else []
+        if query == giveaways.RECENT_SQL:
+            return list(recent)
         return []
 
     bot.db.get_data_from_database = AsyncMock(side_effect=select)
@@ -564,6 +568,11 @@ def test_who_to_replace():
     assert cog_module._who_to_replace(_ctx(), "", [7, 8]) is None
     assert cog_module._who_to_replace(_ctx([8]), "<@8>", [7, 8]) == [8]
     assert cog_module._who_to_replace(_ctx(), f"{LINK} nuno", [7, "Nuno"]) == ["Nuno"]
+    # "Ana" is inside "Mariana": only the name that was written is replaced.
+    both = ["Ana", "Mariana"]
+    assert cog_module._who_to_replace(_ctx(), "mariana", both) == ["Mariana"]
+    assert cog_module._who_to_replace(_ctx(), "ana", both) == ["Ana"]
+    assert cog_module._who_to_replace(_ctx(), "ana mariana", both) == both
 
 
 async def test_reroll_with_several_winners_asks_who():
@@ -576,3 +585,206 @@ async def test_reroll_with_several_winners_asks_who():
     assert ctx.send.call_args.kwargs["embed"].title == "❓ Quem substituir?"
     assert _calls(bot, giveaways.REVIEW_SQL) == []
     mod_channel.send.assert_not_awaited()
+
+
+# --- commands ---------------------------------------------------------------
+
+
+def _command(attachments=(), reference=None):
+    ctx = _ctx()
+    ctx.send = AsyncMock()
+    ctx.author = _user(MOD, name="Mod")
+    ctx.message.reference = reference
+    ctx.message.attachments = list(attachments)
+    return ctx
+
+
+def _said(ctx):
+    embed = ctx.send.call_args.kwargs["embed"]
+    return f"{embed.title}\n{embed.description}"
+
+
+async def test_sorteio_alone_lists_the_giveaways_and_their_state():
+    ctx = _command()
+    cog, *_ = _cog([])
+    await cog.sorteio.callback(cog, ctx, texto="")
+    assert "Sem sorteios ativos" in _said(ctx)
+
+    published = _row(status="drawn", winner_ids='["Nuno"]')
+    cog, *_ = _cog([], recent=[_row(), _review_row(), published])
+    await cog.sorteio.callback(cog, ctx, texto="")
+    said = _said(ctx)
+    assert "sorteio <t:1794348000:R>" in said
+    assert "em revisão na moderação: <@7>" in said
+    assert "publicado: **Nuno** (Campfire)" in said
+    assert ctx.send.call_args.kwargs["allowed_mentions"].users is False
+
+
+async def test_a_giveaway_needs_a_message_a_time_and_an_emoji():
+    ctx = _command()
+    cog, bot, message, _ = _cog([])
+    message.channel.fetch_message.side_effect = _GONE
+    await cog.sorteio.callback(cog, ctx, texto=LINK)
+    assert "Não encontrei a mensagem" in _said(ctx)
+
+    cog, bot, message, _ = _cog([])
+    message.content = "Sorteio amanhã!"
+    await cog.sorteio.callback(cog, ctx, texto=LINK)
+    assert "a hora (`<t:…>`) e o emoji" in _said(ctx)
+    assert _calls(bot, giveaways.INSERT_SQL) == []
+
+
+@pytest.mark.parametrize("asked, winners", [("", 1), ("2", 2), ("0", 1), ("99", 20)])
+async def test_the_command_can_replace_the_time_and_the_winners(asked, winners):
+    ctx = _command()
+    cog, bot, message, _ = _cog([])
+    message.id = GIVEAWAY
+    message.content = ANNOUNCEMENT
+    message.add_reaction = AsyncMock(side_effect=_GONE)
+    await cog.sorteio.callback(cog, ctx, texto=f"{LINK} <t:1794434400:f> {asked}")
+    ((*_, emoji, draw_at, count, creator),) = _calls(bot, giveaways.INSERT_SQL)
+    assert (emoji, count, creator) == (EMOJI, winners, MOD)
+    assert giveaways.unix(draw_at) == 1794434400
+    assert "Não consegui reagir" in _said(ctx)
+
+
+async def test_without_a_link_the_command_takes_the_only_giveaway_that_fits():
+    ctx = _command()
+    cog, bot, _, _ = _cog([], recent=[_row(status="drawn", winner_ids="[7]"), _row()])
+    await cog.cancelar.callback(cog, ctx, texto="")
+    assert _calls(bot, giveaways.CANCEL_SQL) == [(GIVEAWAY,)]
+
+    cog, bot, _, _ = _cog([], recent=[_row(), _row(message_id=5)])
+    await cog.cancelar.callback(cog, ctx, texto="")
+    assert "Qual sorteio?" in _said(ctx)
+    await cog.estado.callback(cog, ctx, texto="")  # reading takes the latest
+    assert "Estado do sorteio" in _said(ctx)
+
+    cog, bot, _, _ = _cog([])
+    await cog.sortear.callback(cog, ctx, texto="")
+    assert "Sorteio não encontrado" in _said(ctx)
+
+    cog, bot, _, _ = _cog([], row=_row(status="cancelled"))
+    reply = SimpleNamespace(message_id=GIVEAWAY, channel_id=1)
+    ctx = _command(reference=reply)
+    for command in (cog.sortear, cog.estado, cog.lista, cog.reroll, cog.cancelar):
+        await command.callback(cog, ctx, texto="")
+        assert "não serve aqui" in _said(ctx)
+    bot.db.execute_query_to_database.assert_not_awaited()
+
+
+async def test_estado_counts_each_person_once():
+    row = _row(campfire_names=json.dumps(["Nuno", "Ricmat"]))
+    cog, *_ = _cog([_user(1, name="Ricmat"), _user(2, name="Ana")], row=row)
+    ctx = _command()
+    await cog.estado.callback(cog, ctx, texto=LINK)
+    assert "**3** participantes neste momento: 2 pela reação, 1 do" in _said(ctx)
+    assert "(1 do Campfire também reagiram)" in _said(ctx)
+
+
+async def test_sortear_draws_now_and_only_once():
+    cog, bot, _, mod_channel = _cog([_user(7)], row=_row())
+    ctx = _command()
+    await cog.sortear.callback(cog, ctx, texto=LINK)
+    assert _calls(bot, giveaways.REVIEW_SQL) == [("[7]", None, 1, GIVEAWAY, "open", 0)]
+    mod_channel.send.assert_awaited_once()
+    assert "por publicar" in _said(ctx)
+
+    cog, _, _, mod_channel = _cog([_user(7)], row=_row(), changed=0)
+    await cog.sortear.callback(cog, ctx, texto=LINK)
+    mod_channel.send.assert_not_awaited()
+    assert "já foi feito" in _said(ctx)
+
+
+async def test_reroll_replaces_the_published_winner():
+    published = _row(status="drawn", winner_ids="[7]")
+    cog, bot, _, _ = _cog([_user(7), _user(8)], row=published)
+    ctx = _command()
+    await cog.reroll.callback(cog, ctx, texto=LINK)
+    assert _calls(bot, giveaways.REVIEW_SQL) == [
+        ("[8]", "[7]", 2, GIVEAWAY, "drawn", 0)
+    ]
+    assert "Novo vencedor tirado" in _said(ctx)
+
+    cog, *_ = _cog([_user(7)], row=published)
+    await cog.reroll.callback(cog, ctx, texto=LINK)
+    assert "Sem novo vencedor" in _said(ctx)
+
+    cog, *_ = _cog([_user(7), _user(8)], row=published, changed=0)
+    await cog.reroll.callback(cog, ctx, texto=LINK)
+    assert "mudou entretanto" in _said(ctx)
+
+
+async def test_reroll_and_cancel_take_the_buttons_off_the_old_review():
+    for command in ("reroll", "cancelar"):
+        cog, bot, _, mod_channel = _cog([_user(7), _user(8)], row=_review_row())
+        old = MagicMock(embeds=[MagicMock()], edit=AsyncMock())
+        mod_channel.fetch_message = AsyncMock(return_value=old)
+        await getattr(cog, command).callback(cog, _command(), texto=LINK)
+        mod_channel.fetch_message.assert_awaited_once_with(REVIEW)
+        assert old.edit.call_args.kwargs["view"] is None
+        stopped = [(GIVEAWAY, REVIEW)] if command == "cancelar" else []
+        assert _calls(bot, giveaways.STOP_SQL) == stopped
+
+
+def _capture(name="a.png", size=10):
+    return SimpleNamespace(
+        content_type="image/png",
+        filename=name,
+        size=size,
+        read=AsyncMock(return_value=b"png"),
+    )
+
+
+async def test_campfire_names_are_added_to_the_ones_already_read(monkeypatch):
+    read = AsyncMock(return_value=["nuno", "Rita", "rita"])
+    monkeypatch.setattr(cog_module.campfire, "read_names", read)
+    cog, bot, _, _ = _cog([_user(1)], row=_row(campfire_names='["Nuno"]'))
+    ctx = _command([_capture(), _capture("nota.txt")])
+    await cog.campfire_names.callback(cog, ctx, texto=LINK)
+    assert _calls(bot, giveaways.CAMPFIRE_SQL) == [('["Nuno", "Rita"]', GIVEAWAY)]
+    assert "Li **2** contas" in _said(ctx) and "(1 repetidas)" in _said(ctx)
+    assert "**3 participantes**" in _said(ctx)
+    assert "1. Nuno\n2. Rita" in _said(ctx)
+
+    cog, bot, _, _ = _cog([])  # no giveaway: shown, and said that it is not kept
+    await cog.campfire_names.callback(cog, ctx, texto="")
+    assert _calls(bot, giveaways.CAMPFIRE_SQL) == []
+    assert "não ficou guardada" in _said(ctx)
+
+
+async def test_a_failed_campfire_read_keeps_the_names(monkeypatch):
+    error = cog_module.campfire.CampfireError("limite atingido")
+    monkeypatch.setattr(cog_module.campfire, "read_names", AsyncMock(side_effect=error))
+    cog, bot, _, _ = _cog([], row=_row(campfire_names='["Nuno"]'))
+    ctx = _command([_capture()])
+    await cog.campfire_names.callback(cog, ctx, texto=LINK)
+    assert "limite atingido" in _said(ctx)
+    ctx = _command()
+    await cog.campfire_names.callback(cog, ctx, texto=LINK)
+    assert "Sem capturas" in _said(ctx)
+    bot.db.execute_query_to_database.assert_not_awaited()
+
+    await cog.campfire_names.callback(cog, ctx, texto=f"limpar {LINK}")
+    assert _calls(bot, giveaways.CAMPFIRE_SQL) == [(None, GIVEAWAY)]
+
+
+async def test_captures_come_from_the_command_the_reply_and_the_links():
+    cog, bot, message, _ = _cog([])
+    limit = cog_module.campfire.MAX_IMAGES
+    huge = _capture("enorme.png", cog_module.campfire.MAX_IMAGE_BYTES + 1)
+    message.attachments = [_capture() for _ in range(limit)]
+    reply = SimpleNamespace(message_id=5, channel_id=1)
+    ctx = _command([_capture(), huge], reply)
+    images, problems = await cog._images(ctx, "", None)
+    assert len(images) == limit
+    assert problems == [
+        "enorme.png passa dos 5 MB.",
+        f"Só leio {limit} capturas de cada vez.",
+    ]
+
+    message.channel.fetch_message.side_effect = _GONE
+    images, problems = await cog._images(_command([_capture()]), LINK, None)
+    assert len(images) == 1 and "Não consegui abrir" in problems[0]
+    # The announcement itself is never read as a capture.
+    assert await cog._images(_command(), LINK, _row()) == ([], [])

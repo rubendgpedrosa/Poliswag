@@ -1103,12 +1103,13 @@ def _who_to_replace(ctx, texto, winners):
         return []
     mentioned = [u.id for u in getattr(ctx.message, "mentions", []) or []]
     words = giveaways.name_key(giveaways._LINK.sub("", texto or ""))
-    chosen = [
-        w
-        for w in winners
-        if (isinstance(w, int) and w in mentioned)
-        or (isinstance(w, str) and giveaways.name_key(w) in words)
-    ]
+    named = []
+    # O nome mais comprido primeiro, e sai do texto: "Mariana" não é também "Ana".
+    for name in sorted((w for w in winners if isinstance(w, str)), key=len)[::-1]:
+        if giveaways.name_key(name) in words:
+            named.append(name)
+            words = words.replace(giveaways.name_key(name), " ", 1)
+    chosen = [w for w in winners if w in mentioned or w in named]
     if chosen:
         return chosen
     return list(winners) if len(winners) == 1 else None
