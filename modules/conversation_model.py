@@ -7,14 +7,13 @@ field; the worker re-validates the text and snapshot before reconstruction.
 
 import asyncio
 import json
-import math
 import time
 import unicodedata
-from decimal import Decimal
 from pathlib import Path
 
 from modules import scan_areas
 from modules.agent_jobs import TERMINAL, AgentJobs
+from modules.public_map_context import _coordinate, _integer
 
 TOPICS = {
     "greeting": (
@@ -179,47 +178,6 @@ def _iter_dicts(value):
     return (item for item in value if isinstance(item, dict))
 
 
-def _integer(value, low, high):
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, str):
-        try:
-            number = int(value.strip())
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if value.strip() != str(number):
-            return None
-    elif isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
-            return None
-        number = int(value)
-    elif isinstance(value, Decimal):
-        if not value.is_finite() or value != value.to_integral_value():
-            return None
-        number = int(value)
-    elif isinstance(value, int):
-        number = value
-    else:
-        return None
-    if not low <= number <= high:
-        return None
-    return number
-
-
-def _coordinate(lat, lon, bounds=_EARTH):
-    if isinstance(lat, bool) or isinstance(lon, bool):
-        return None
-    try:
-        lat, lon = float(lat), float(lon)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(lat) or not math.isfinite(lon):
-        return None
-    if not bounds[0] <= lat <= bounds[2] or not bounds[1] <= lon <= bounds[3]:
-        return None
-    return round(lat, 5), round(lon, 5)
-
-
 def _clock(value):
     if not isinstance(value, str) or len(value) != 5:
         return None
@@ -382,8 +340,8 @@ def validate_snapshot(value):
     bbox = value.get("bbox")
     if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
         numbers = [
-            _coordinate(bbox[0], bbox[1]),
-            _coordinate(bbox[2], bbox[3]),
+            _coordinate(bbox[0], bbox[1], _EARTH),
+            _coordinate(bbox[2], bbox[3], _EARTH),
         ]
         if all(numbers):
             out["bbox"] = [numbers[0][0], numbers[0][1], numbers[1][0], numbers[1][1]]

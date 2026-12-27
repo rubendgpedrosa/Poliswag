@@ -160,7 +160,8 @@ def _integer(value, low, high):
     return number
 
 
-def _coordinate(lat, lon):
+def _coordinate(lat, lon, box=None):
+    """The point, rounded, when it is inside `box` (default: the scanned areas)."""
     if isinstance(lat, bool) or isinstance(lon, bool):
         return None
     try:
@@ -169,7 +170,7 @@ def _coordinate(lat, lon):
         return None
     if not math.isfinite(lat) or not math.isfinite(lon):
         return None
-    box = scan_areas.bbox()
+    box = box or scan_areas.bbox()
     if box is None:
         return None
     if not box[0] <= lat <= box[2] or not box[1] <= lon <= box[3]:
