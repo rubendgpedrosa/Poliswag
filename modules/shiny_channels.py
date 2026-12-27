@@ -106,7 +106,7 @@ class ShinyChannels:
                 )
 
     @staticmethod
-    def _overwrites(guild, member, active):
+    def overwrites(guild, member, active):
         overwrites = {
             guild.default_role: discord.PermissionOverwrite(view_channel=False),
             guild.me: discord.PermissionOverwrite(
@@ -144,13 +144,13 @@ class ShinyChannels:
             )
         return overwrites
 
-    async def _category(self, guild, name):
+    async def category(self, guild, name):
         category = discord.utils.get(guild.categories, name=name)
         if category is None:
             category = await guild.create_category(
                 name,
                 position=len(guild.categories),
-                overwrites=self._overwrites(guild, None, False),
+                overwrites=self.overwrites(guild, None, False),
             )
         return category
 
@@ -207,8 +207,8 @@ class ShinyChannels:
             # keep their map shortcut and the switch-off confirmation.
             if not row.get("shiny_notify_discord", 1):
                 return channel if not row.get("channel_archived") else None
-            category = await self._category(guild, CHANNEL_CATEGORY)
-            overwrites = self._overwrites(guild, member, True)
+            category = await self.category(guild, CHANNEL_CATEGORY)
+            overwrites = self.overwrites(guild, member, True)
             if channel is None:
                 channel = await guild.create_text_channel(
                     f"shiny-{member.name}",
@@ -243,8 +243,8 @@ class ShinyChannels:
 
     async def _archive(self, guild, row, member, channel):
         await self.store.set_channel_archived(row["discord_id"], True)
-        category = await self._category(guild, ARCHIVE_CATEGORY)
-        overwrites = self._overwrites(guild, member, False)
+        category = await self.category(guild, ARCHIVE_CATEGORY)
+        overwrites = self.overwrites(guild, member, False)
         if channel.category != category or channel.overwrites != overwrites:
             await channel.edit(category=category, overwrites=overwrites)
 

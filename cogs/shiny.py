@@ -22,6 +22,7 @@ from modules.shiny_channels import (
     CHANNEL_CATEGORY,
     CHANNEL_LOCK,
     STARTUP_TEXT,
+    ShinyChannels,
     intro_embed,
 )
 from modules.shiny_roll import normalise_friend_code
@@ -259,53 +260,14 @@ class Shiny(commands.Cog):
             await self._say(ctx, f"{_trainer(player)} não está no servidor.")
             return
 
-        hidden = discord.PermissionOverwrite(view_channel=False)
-        bot = discord.PermissionOverwrite(
-            view_channel=True,
-            send_messages=True,
-            embed_links=True,
-            attach_files=True,
-            manage_messages=True,
-        )
-        overwrites = {
-            guild.default_role: hidden,
-            guild.me: bot,
-            member: discord.PermissionOverwrite(
-                view_channel=True,
-                read_message_history=True,
-                send_messages=False,
-                send_messages_in_threads=False,
-                create_public_threads=False,
-                create_private_threads=False,
-                add_reactions=False,
-            ),
-        }
-        # Other players read the feed; the owner can still post in every channel.
-        owner = guild.get_member(Config.MY_ID)
-        if owner is not None:
-            overwrites[owner] = discord.PermissionOverwrite(
-                view_channel=True,
-                read_message_history=True,
-                send_messages=True,
-                embed_links=True,
-                attach_files=True,
-                send_messages_in_threads=True,
-                create_public_threads=True,
-                create_private_threads=True,
-                add_reactions=True,
-            )
+        channels = ShinyChannels(self.poliswag, self.store)
         try:
-            category = discord.utils.get(guild.categories, name=CHANNEL_CATEGORY)
-            if category is None:
-                category = await guild.create_category(
-                    CHANNEL_CATEGORY,
-                    overwrites={guild.default_role: hidden, guild.me: bot},
-                )
+            category = await channels.category(guild, CHANNEL_CATEGORY)
             channel = await guild.create_text_channel(
                 f"shiny-{member.name}",
                 category=category,
                 topic=f"Shinies previstos para {player['trainer_name']}.",
-                overwrites=overwrites,
+                overwrites=channels.overwrites(guild, member, True),
             )
         except discord.Forbidden:
             await self._say(
