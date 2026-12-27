@@ -12,6 +12,9 @@ from modules.config import Config
 from modules.embeds import status_embed
 
 HTTP_TIMEOUT_SECONDS = 15
+# Short: during the night scan each minute adds quests, and one search must not
+# keep that part of the list for everyone.
+QUEST_CACHE = timedelta(minutes=1)
 
 
 def _cache_fresh(entry, max_age: timedelta) -> bool:
@@ -27,7 +30,7 @@ def _same_lisbon_day(iso_date: str) -> bool:
     """Whether a cached ``date`` ISO string falls on today's Europe/Lisbon day.
 
     Quest publications reset at Lisbon midnight, so a cache stamped yesterday
-    is stale even when it is still within the one-hour freshness window.
+    is stale even when it is still within QUEST_CACHE.
     Naive stamps are Lisbon wall time (the container runs Europe/Lisbon).
     """
     try:
@@ -257,7 +260,7 @@ class QuestSearch:
         return matching_ids
 
     async def get_quest_data(self):
-        if _cache_usable(self.quest_data, timedelta(hours=1)):
+        if _cache_usable(self.quest_data, QUEST_CACHE):
             live = _filter_live_rows(self.quest_data.get("data", []))
             return {"data": live, "date": self.quest_data["date"]}
 
@@ -270,7 +273,7 @@ class QuestSearch:
         return self.quest_data
 
     async def get_alternative_quest_data(self):
-        if _cache_usable(self.alternative_quest_data, timedelta(hours=1)):
+        if _cache_usable(self.alternative_quest_data, QUEST_CACHE):
             live = _filter_live_rows(self.alternative_quest_data.get("data", []))
             return {"data": live, "date": self.alternative_quest_data["date"]}
 

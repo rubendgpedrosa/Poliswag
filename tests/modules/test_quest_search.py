@@ -853,6 +853,15 @@ class TestGetQuestData:
         assert result["data"] == [{"name": "fresh", "quest_expiry": 4102444800}]
         qs.db.get_data_from_database.assert_called_once()
 
+    async def test_a_search_during_the_scan_does_not_keep_a_part_of_the_list(self, qs):
+        qs.quest_data = {
+            "data": [{"name": "first", "quest_expiry": 4102444800}],
+            "date": (datetime.now() - timedelta(minutes=2)).isoformat(),
+        }
+        full = [{"name": str(n), "quest_expiry": 4102444800} for n in range(3)]
+        qs.db.get_data_from_database.return_value = full
+        assert (await qs.get_quest_data())["data"] == full
+
     async def test_queries_when_no_cache(self, qs):
         qs.quest_data = None
         qs.db.get_data_from_database.return_value = [
