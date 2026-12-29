@@ -23,6 +23,7 @@ Long-form version of the core module map: behaviour, limits and the reasons behi
 | `event_images.py` | `usable_image(url)`: HEAD-checks a card's thumbnail before posting; a 404 `-default.jpg` placeholder misfiled under an article folder falls back to `cdn.leekduck.com/assets/img/events/<file>`, other dead links are dropped, a failed check keeps the URL. |
 | `event_store.py` | Thin DB wrapper for `excluded_event_type` and `event` tables. |
 | `event_stats.py` | `EventStats.get_summary(event)` → stats text for an ended CD / Spotlight (species from ScrapedDuck `extra_data` icons, name as fallback) or Raid Hour/Day (the tier that grew vs. the day before, and its bosses); `None` for every other type, which then gets one line under the "Eventos que terminaram" header instead of a card. Golbat daily `*_stats` tables, ~7 days kept. |
+| `raid_board.py` / `raid_feed.py` / `raid_views.py` / `raid_banner.py` | The raid board of each zone and the raid groups. See `raid-board.md`. |
 | `trade_digest.py` / `trade_announcer.py` | Daily trade-supply post and live match posts. See `trades.md`. |
 | `trade_dm.py` | Per-minute mutual-trade DMs from the site's derived wants. See `trades.md`. |
 | `trade_codes.py` / `trade_player_store.py` / `membership.py` | `!pokedex` code generation/hash, `trade_player` identity writes, DM membership check. See `trades.md`. |

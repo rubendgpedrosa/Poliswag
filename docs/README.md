@@ -24,6 +24,7 @@ Repo-level: [`../README.md`](../README.md) (setup, `make` targets, commands, pro
 | [`hundo-alerts.md`](context/hundo-alerts.md) | the 100IV DMs, their Poracle rules/template, or the site's switch |
 | [`events.md`](context/events.md) | event ingestion, Lisbon-time storage, CONVIVIO delivery/acks, repair tool, tests |
 | [`event-panel.md`](context/event-panel.md) | `!eventpanel`, the Eventos role button, its @everyone behaviour |
+| [`raid-board.md`](context/raid-board.md) | the raid board, the groups and their threads, the answer to "onde andam?" |
 | [`moderation.md`](context/moderation.md) | the `ignorar-este-canal` trap: ban/purge/unban, invite DM |
 | [`host-ops.md`](context/host-ops.md) | the host watchdog restarting Poliswag, `scripts/dm_owner.py`, backup-failure DMs |
 | [`scanner-updates.md`](context/scanner-updates.md) | host-side scanner update staging and session-protected recovery |
