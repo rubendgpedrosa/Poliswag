@@ -30,6 +30,7 @@ Discord bot (`discord.py`) for the **PoGoLeiria** Pokémon GO community (Leiria 
 | `hundo_alerts.py` / `hundo_confirmation.py` | Pokédex 100IV DMs via Poracle rules. See `hundo-alerts.md`. |
 | `shiny_roll.py` / `shiny_store.py` / `shiny_alerts.py` / `shiny_odds.py` | Shiny prediction, tables, odds; alerts in private channels, DMs only for pilot users. See the internal shiny notes (not in this repo). |
 | `shiny_channels.py` / `shiny_events.py` / `shiny_availability.py` / `shiny_leaderboard.py` | Private shiny channels, opt-in event digests, availability, leaderboard. See the internal shiny notes (not in this repo). |
+| `fort_watcher.py` | Posts new Pokéstops and Gyms; asks the moderators about more than five. See `new-forts.md`. |
 | `spawn_history.py` | 48-hour raw spawn archive and statistics. See `spawn-history.md`. |
 | `account_monitor.py` / `lure_watcher.py` | Dragonite account image; live lure count for presence. |
 | `poracle_client.py` | Async Poracle-NG REST client; `PoracleError` on failure. |
