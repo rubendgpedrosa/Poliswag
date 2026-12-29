@@ -40,6 +40,16 @@ def going(people) -> str:
     return "1 vai" if len(people) == 1 else f"{len(people)} vão"
 
 
+def inside(group) -> str:
+    """'2 vão', '2 vão · mais 1 no chat', or '1 no chat' if nobody confirmed."""
+    others = len(group.unconfirmed)
+    if not others:
+        return going(group.people)
+    if not group.people:
+        return f"{others} no chat"
+    return f"{going(group.people)} · mais {others} no chat"
+
+
 def _people(people) -> str:
     if not people:
         return "Ainda ninguém confirmou."
@@ -60,7 +70,7 @@ def groups_text(groups) -> str:
     lines = [
         f"- **{_escape(group.raid.name)}** em {_escape(group.raid.gym)}, "
         f"{scan_areas.label(group.raid.area)} · às {_at(group.start)} · "
-        f"{going(group.people)} · <#{group.thread}>"
+        f"{inside(group)} · <#{group.thread}>"
         for group in sorted(groups, key=lambda g: g.start)[:MAX_GROUPS]
     ]
     return "\n".join(["Grupos de raids abertos agora:", *lines])
@@ -110,7 +120,7 @@ def board_view(area, label, groups, raids, now, emojis, banner=True):
             box.add_item(
                 ui.Section(
                     f"**{_escape(group.raid.name)}** · {_escape(group.raid.gym)}\n"
-                    f"{_starts(group, now)} · {going(group.people)}",
+                    f"{_starts(group, now)} · {inside(group)}",
                     accessory=_button(
                         "Entrar", f"join:{group.thread}", discord.ButtonStyle.success
                     ),
@@ -186,7 +196,7 @@ def picker_views(area, raids, groups):
     def describe(raid):
         text = _when(raid)
         if raid.key in taken:
-            text += f" · {going(taken[raid.key].people)}"
+            text += f" · {inside(taken[raid.key])}"
         return text
 
     gyms = "1 Gym" if len(raids) == 1 else f"{len(raids)} Gyms"

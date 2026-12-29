@@ -68,6 +68,13 @@ class TestBoard:
         assert "Grupos abertos" not in text
         assert "Abrir um grupo" in text
 
+    def test_people_who_only_wrote_in_the_chat(self):
+        both = _group(1, chat=["10", "11", "12"])
+        only = _group(2, people={}, chat=["11"])
+        text = _text(_board([both, only]))
+        assert "· 1 vai · mais 2 no chat" in text
+        assert f"<t:{NOW + 720}:t> · 1 no chat" in text
+
     def test_a_started_group(self):
         assert "começou às" in _text(_board([_group(start=NOW - 60)]))
 

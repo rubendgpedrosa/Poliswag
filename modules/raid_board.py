@@ -64,6 +64,12 @@ class Group:
     name: str = ""  # the thread's name in Discord right now
     people: dict = field(default_factory=dict)  # user id: "go" or "remote"
     renames: list = field(default_factory=list)
+    chat: list = field(default_factory=list)  # user ids in the thread
+
+    @property
+    def unconfirmed(self) -> list:
+        """In the chat, but without a press on a button: they only wrote there."""
+        return [who for who in self.chat if who not in self.people]
 
     @property
     def title(self) -> str:
@@ -143,12 +149,14 @@ class RaidBoard(LoggingMixin):
         ]
 
     def open_groups(self, area=None):
-        """The groups to offer: with people, and the raid is not over."""
+        """The groups to offer: with somebody in it, and the raid is not over."""
         now = time.time()
         return [
             group
             for group in self.groups.values()
-            if group.people and group.raid.end > now and area in (None, group.raid.area)
+            if (group.people or group.unconfirmed)
+            and group.raid.end > now
+            and area in (None, group.raid.area)
         ]
 
     # --- The board ------------------------------------------------------------
@@ -350,7 +358,9 @@ class RaidBoard(LoggingMixin):
     async def leave(self, thread_id, user):
         async with self._groups_lock:
             group = self.group(thread_id)
-            group.people.pop(str(user.id), None)
+            who = str(user.id)
+            group.people.pop(who, None)
+            group.chat = [other for other in group.chat if other != who]
             self._save()
             await self._draw_card(group)
             thread = await self._thread(group)
@@ -506,8 +516,20 @@ class RaidBoard(LoggingMixin):
                 return
             await self._draw_card(group)
             await self._rename(group)
+            await self._read_chat(group)
         except discord.HTTPException as error:
             self._log(f"Raid group {group.thread} failed: {error}")
+
+    async def _read_chat(self, group):
+        # Not _thread(): that would open a chat again that a moderator archived.
+        thread = self.poliswag.get_channel(group.thread)
+        if thread is None or thread.archived:
+            return
+        members = await thread.fetch_members()
+        chat = sorted(str(m.id) for m in members if m.id != self.poliswag.user.id)
+        if chat != group.chat:
+            group.chat = chat
+            self._save()
 
     async def _close(self, group):
         thread = await self._thread(group)

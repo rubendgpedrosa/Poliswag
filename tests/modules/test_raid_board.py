@@ -44,7 +44,7 @@ class FakeDiscord:
         thread.name = options["name"]
         thread.options = options
         thread.send = AsyncMock(return_value=MagicMock(id=1, pin=AsyncMock()))
-        for method in ("add_user", "remove_user", "edit", "delete"):
+        for method in ("add_user", "remove_user", "edit", "delete", "fetch_members"):
             setattr(thread, method, AsyncMock())
         thread.card = MagicMock(edit=AsyncMock())
         thread.get_partial_message = MagicMock(return_value=thread.card)
@@ -298,6 +298,39 @@ class TestGroups:
         world.clock.time.return_value = NOW
         await board.leave(group.thread, _person())
         assert board.open_groups() == []
+
+    async def test_who_only_writes_in_the_chat_is_counted(self, world):
+        board = world.new_board()
+        board.poliswag.user.id = 1
+        await board.tick()
+        group = await board.open(KEY, _person())
+        thread = world.threads[group.thread]
+        thread.fetch_members.return_value = [_person(1), _person(10), _person(11)]
+        await board.tick()
+        assert group.unconfirmed == ["11"]
+
+        await board.join(group.thread, _person(11))
+        assert not group.unconfirmed
+        await board.leave(group.thread, _person(11))
+        assert not group.unconfirmed  # not one more minute "no chat"
+
+        # Nobody confirmed, but somebody is there: still a group to offer.
+        await board.leave(group.thread, _person(10))
+        assert not board.open_groups()
+        thread.fetch_members.return_value = [_person(1), _person(12)]
+        await board.tick()
+        assert board.open_groups() == [group]
+
+    async def test_a_chat_a_moderator_archived_stays_archived(self, world):
+        board = world.new_board()
+        await board.tick()
+        group = await board.open(KEY, _person())
+        await board.tick()
+        thread = world.threads[group.thread]
+        thread.archived = True
+        thread.edit.reset_mock()
+        await board.tick()
+        thread.edit.assert_not_awaited()
 
     async def test_a_new_time_is_said_in_the_chat(self, world):
         board = world.new_board()
