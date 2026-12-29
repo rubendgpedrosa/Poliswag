@@ -18,6 +18,7 @@ from modules.embeds import status_embed
 from modules.event_manager import EventManager
 from modules.event_notices import EventNotices
 from modules.event_stats import EventStats
+from modules.fort_watcher import FortReviewView, FortWatcher
 from modules.help_command import EmbedHelpCommand
 from modules.http_client import close_session
 from modules.hundo_alerts import HundoAlerts
@@ -113,6 +114,7 @@ class Poliswag(commands.Bot):
         self.shiny_availability = ShinyAvailability(self)
         self.shiny_alerts = ShinyAlerts(self)
         self.tracking_health = TrackingHealth(self.site_db)
+        self.fort_watcher = FortWatcher(self)
 
         self.QUEST_CHANNEL = None
         self.CONVIVIO_CHANNEL = None
@@ -287,9 +289,10 @@ class Poliswag(commands.Bot):
         await self.load_extension("cogs.claude_chat")
         await self.load_extension("cogs.mentions")
         await self.load_extension("cogs.support")
-        # Re-registers the persistent view so the buttons on panels posted
-        # for previous events keep working across restarts.
+        # Re-registers the persistent views so the buttons on messages posted
+        # before a restart keep working.
         self.add_view(EventPanelView(self))
+        self.add_view(FortReviewView(self))
         await self.tree.sync()
 
     async def get_channels(self, only=None):

@@ -29,6 +29,7 @@ EVENT_PANEL_CHANNEL_ID   (announcements channel holding the !eventpanel message)
 RAID_BOARD_CHANNEL_ID    (the raid board, see raid-board.md; 0 = off)
 RAID_BOARD_AREAS         (area keys, top to bottom; default leiria)
 EVENTS_ROLE_ID           (permanent Eventos role the panel button grants)
+NEW_FORTS_CHANNEL_ID     (new Pokéstops and Gyms; default 0 = off, see new-forts.md)
 DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_POLISWAG, DB_SCANNER_NAME
 ENV=DEVELOPMENT|PRODUCTION  (IS_PRODUCTION = ENV=="PRODUCTION")
 PORACLE_API_URL, PORACLE_API_SECRET

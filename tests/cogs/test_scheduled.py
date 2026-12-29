@@ -27,6 +27,7 @@ from cogs.scheduled import (
     setup,
 )
 from modules.event_notices import EventNotices
+from modules.fort_watcher import FortWatcher
 from modules.hundo_alerts import HundoAlerts
 from modules.permissions import is_mod
 from modules.scheduler import Step
@@ -122,6 +123,7 @@ def _make_poliswag():
     poliswag.shiny_availability = ShinyAvailability(poliswag)
     poliswag.shiny_alerts = ShinyAlerts(poliswag)
     poliswag.tracking_health = TrackingHealth(poliswag.site_db)
+    poliswag.fort_watcher = FortWatcher(poliswag)
     return poliswag
 
 
@@ -558,7 +560,7 @@ class TestStepGroups:
 
     def test_every_step_is_in_exactly_one_loop(self, cog):
         names = [step.name for steps in cog._runner.loops.values() for step in steps]
-        assert len(names) == len(set(names)) == 24
+        assert len(names) == len(set(names)) == 25
 
     def test_alerts_keep_the_order_the_shiny_steps_rely_on(self, cog):
         names = [step.name for step in cog._runner.loops["alerts"]]
@@ -572,7 +574,7 @@ class TestStepGroups:
     def test_third_party_checks_run_every_five_minutes(self, cog):
         every = {step.name: step.every for step in cog._runner.loops["chores"]}
         assert every["game_version"] == every["polisnatch_update"] == 300
-        assert every["masterfile"] == 300
+        assert every["masterfile"] == every["new_forts"] == 300
         assert every["tracking_health"] == 900
         # Paces itself: a 15 min cache, and a retry each pass while it fails.
         assert every["events_fetch"] == 0
