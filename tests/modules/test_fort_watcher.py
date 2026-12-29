@@ -218,6 +218,17 @@ class TestCollecting:
         await _tick(started, clock, T0 + HOUR)
         started.public.send.assert_not_called()
 
+    async def test_a_place_just_outside_a_zone_gets_that_zone(self, started, clock):
+        south, north = (scan_areas.area_bbox("leiria")[i] for i in (0, 2))
+        lon = LEIRIA[1]
+        assert south < LEIRIA[0] < north
+        started.scanner_db.add("gym", "near", T0 + 1, "Perto", (north + 0.004, lon))
+        started.scanner_db.add("gym", "far", T0 + 1, "Longe", (north + 0.005, lon))
+        await _tick(started, clock, T0 + HOUR)
+        (post,) = _posts(started)
+        assert "Perto" in post and "Zona: Leiria" in post
+        assert "Longe" not in post
+
     async def test_without_fences_nothing_is_lost(self, started, clock, monkeypatch):
         started.scanner_db.add("pokestop", "a", T0 + MINUTE)
         with monkeypatch.context() as patch:

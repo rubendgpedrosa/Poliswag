@@ -10,9 +10,9 @@ feature off. The scheduler runs `FortWatcher.tick()` every five minutes (step `n
 The watcher reads `pokestop` and `gym` in the Golbat database. A place is new when its
 `first_seen_timestamp` is after the watermark.
 
-- The place must be enabled, not deleted, and inside the fence of an active zone
-  (`scan_areas.area_for`). The scanner also finds places a few hundred metres outside a fence. The
-  watcher ignores those places.
+- The place must be enabled, not deleted, and in an active zone or at most 500 m from one
+  (`scan_areas.area_near`). The scanner also finds places outside a fence. The message gives such a
+  place the closest zone. The watcher ignores places that are farther away.
 - A Gym with an old `pokestop` row of the same id is a Pokéstop that became a Gym.
 - A Pokéstop with a `gym` row of the same id is not a new place. The watcher ignores it.
 

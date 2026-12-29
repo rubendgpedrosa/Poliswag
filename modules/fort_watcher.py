@@ -26,6 +26,9 @@ SETTLE_SECONDS = 15 * 60
 # How long a place may wait for its name, and how far back the watermark stays
 # for a row that Golbat stores late.
 NAME_WAIT_SECONDS = 24 * 3600
+# The scanner sees past the edge of a zone. Half of the places it found from
+# 23 November to 28 December 2026 were 300 to 480 m outside one.
+NEAR_METRES = 500
 
 # A message holds 40 components: two for the box and its heading, and six for
 # each place (separator, section, text, photo, button row, button).
@@ -191,7 +194,7 @@ class FortWatcher(LoggingMixin):
         self._file.save(state)
 
     async def _read(self, since):
-        """The places first seen from `since` on that are in an active zone."""
+        """The places first seen from `since` on, in or near an active zone."""
         if not scan_areas.fences():
             # Every place would look like it is outside the zones.
             raise RuntimeError("no scan-area fence is loaded")
@@ -199,7 +202,8 @@ class FortWatcher(LoggingMixin):
             _PLACES_SQL, params=(since, since)
         )
         places = [
-            {**row, "area": scan_areas.area_for(row["lat"], row["lon"])} for row in rows
+            {**row, "area": scan_areas.area_near(row["lat"], row["lon"], NEAR_METRES)}
+            for row in rows
         ]
         return [place for place in places if place["area"]]
 

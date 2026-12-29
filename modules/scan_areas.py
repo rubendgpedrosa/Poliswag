@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -321,6 +322,31 @@ def area_for(lat, lon) -> str | None:
         if contains(_fences.get(row["area_key"]), lat, lon):
             return row["area_key"]
     return None
+
+
+def area_near(lat, lon, metres) -> str | None:
+    """`area_for`, or else the closest active area within `metres` of the point."""
+    inside = area_for(lat, lon)
+    if inside:
+        return inside
+    lat, lon = float(lat), float(lon)
+    # Flat map around the point: exact enough for a few kilometres.
+    per_lat = 111_320
+    per_lon = per_lat * math.cos(math.radians(lat))
+    closest = None
+    for row in _rows:
+        if not row["active"]:
+            continue
+        for ring in (r for p in _fences.get(row["area_key"]) or () for r in p):
+            points = [((x - lon) * per_lon, (y - lat) * per_lat) for y, x in ring]
+            for (ax, ay), (bx, by) in zip(points, points[1:] + points[:1]):
+                dx, dy = bx - ax, by - ay
+                along = -(ax * dx + ay * dy) / ((dx * dx + dy * dy) or 1)
+                along = max(0, min(1, along))
+                distance = math.hypot(ax + along * dx, ay + along * dy)
+                if distance <= metres:
+                    metres, closest = distance, row["area_key"]
+    return closest
 
 
 def area_bbox(key):
