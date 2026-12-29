@@ -20,10 +20,13 @@ The watcher reads `pokestop` and `gym` in the Golbat database. A place is new wh
 
 1. The watcher collects all the new places. It waits until the newest one is 15 minutes old,
    because a game sync shows its places over several minutes.
-2. It posts one to five places as one public message. The message has the name, the photo, the zone
-   and a map link for each place. It mentions nobody.
+2. It posts one to five places as one public message. Each place has its own image and a map button.
+   The image has the photo, the name and the zone. It is the panel of the event posts
+   (`ImageGenerator.generate_stat_board`). The message mentions nobody.
 3. It asks the moderators first when there are more than five places. A larger scan zone also gives
    new places: 113 places in one zone on 2026-11-21.
+
+If the bot cannot draw one of the images, it posts the same places as a card without drawn images.
 
 A place without a name waits. The watcher posts it when the name arrives. After 24 hours without a
 name, the watcher drops the place and writes a log line. Places without a name count for the limit

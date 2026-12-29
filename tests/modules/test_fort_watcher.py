@@ -14,7 +14,12 @@ import pytest
 
 from modules import fort_watcher, scan_areas
 from modules.config import Config
-from modules.fort_watcher import FortReviewView, FortWatcher, build_view
+from modules.fort_watcher import (
+    FortReviewView,
+    FortWatcher,
+    build_image_view,
+    build_view,
+)
 
 T0 = 1_800_000_000
 MINUTE = 60
@@ -75,6 +80,7 @@ def bot(monkeypatch, clock):
     bot.MOD_CHANNEL.send = AsyncMock(
         side_effect=[SimpleNamespace(id=900), SimpleNamespace(id=901)]
     )
+    bot.image_generator.generate_stat_board = AsyncMock(return_value=b"png")
     bot.fort_watcher = FortWatcher(bot)
     return bot
 
@@ -92,11 +98,14 @@ async def started(bot, clock):
 
 
 def _texts(view):
-    return [
-        item.content
-        for item in view.walk_children()
-        if isinstance(item, discord.ui.TextDisplay)
-    ]
+    """What a person can read: the texts, and the images by their description."""
+    texts = []
+    for item in view.walk_children():
+        if isinstance(item, discord.ui.TextDisplay):
+            texts.append(item.content)
+        elif isinstance(item, discord.ui.MediaGallery):
+            texts += [image.description for image in item.items]
+    return texts
 
 
 def _urls(view):
@@ -451,3 +460,65 @@ class TestBuildView:
             "**Leiria:** 200 Pokéstops novas\n**Marinha Grande:** um Gym novo",
         ]
         assert _urls(view) == ["https://pogoleiria.pt/mapa?o=novos-locais"]
+
+
+class TestImages:
+    async def test_each_place_has_its_image_and_its_map_button(self, started, clock):
+        started.scanner_db.add("pokestop", "a", T0 + 1, "Fonte")
+        started.scanner_db.add("gym", "b", T0 + 2, "Coreto", MARINHA)
+        await _tick(started, clock, T0 + HOUR)
+        sent = started.public.send.await_args.kwargs
+        galleries = [
+            item.items[0].media.url
+            for item in sent["view"].walk_children()
+            if isinstance(item, discord.ui.MediaGallery)
+        ]
+        assert galleries == [f"attachment://{file.filename}" for file in sent["files"]]
+        assert len(galleries) == 2
+        assert [url.split("?")[0] for url in _urls(sent["view"])] == [
+            "https://pogoleiria.pt/mapa/pokestop/a",
+            "https://pogoleiria.pt/mapa/gym/b",
+        ]
+        cards = [
+            call.args[0][0]
+            for call in started.image_generator.generate_stat_board.await_args_list
+        ]
+        assert [(c.kicker, c.title, c.ended) for c in cards] == [
+            ("Pokéstop nova", "Fonte", "Zona: Leiria"),
+            ("Gym novo", "Coreto", "Zona: Marinha Grande"),
+        ]
+
+    async def test_one_failed_image_posts_the_card_without_images(self, started, clock):
+        started.image_generator.generate_stat_board.side_effect = [b"png", None]
+        started.scanner_db.add("pokestop", "a", T0 + 1, "Fonte")
+        started.scanner_db.add("pokestop", "b", T0 + 2, "Coreto")
+        await _tick(started, clock, T0 + HOUR)
+        sent = started.public.send.await_args.kwargs
+        assert sent["files"] == []
+        assert "attachment://" not in str(sent["view"].to_components())
+        (post,) = _posts(started)
+        assert "Fonte" in post and "Coreto" in post
+
+    @pytest.mark.parametrize(
+        "url, image",
+        [
+            (
+                "http://lh3.googleusercontent.com/x",
+                "http://lh3.googleusercontent.com/x=w1040",
+            ),
+            (
+                "https://lh3.googleusercontent.com/x=s9",
+                "https://lh3.googleusercontent.com/x=s9",
+            ),
+            ("https://p.test/a", "https://p.test/a"),
+            (None, ""),
+        ],
+    )
+    def test_the_photo_is_asked_for_in_the_size_of_the_panel(self, url, image):
+        assert fort_watcher._card(_place(url=url)).image == image
+
+    def test_the_longest_message_fits(self):
+        places = [_place(fort_id=str(n), name="Ç" * 128) for n in range(6)]
+        view = build_image_view(places)
+        assert view.total_children_count <= 40
+        assert view.to_components()
