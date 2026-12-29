@@ -5,6 +5,7 @@ import pytest
 
 from cogs.mentions import Mentions
 from modules.config import Config
+from modules.public_conversation import _GREETINGS
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ async def test_bare_member_mention_gets_helpful_greeting_not_help(cog):
     context = ctx()
     assert await cog.handle(context)
     assert context.reply.await_count == 1
-    assert "Poliswag" in context.reply.call_args.args[0]
+    assert context.reply.call_args.args[0] in _GREETINGS
     assert "!help" not in context.reply.call_args.args[0]
     assert not context.reply.call_args.kwargs["allowed_mentions"].everyone
     cog.poliswag.get_cog.assert_not_called()
@@ -190,7 +191,7 @@ async def test_owner_bare_mention_only_greets(cog):
     cog.poliswag.get_cog.return_value.handle = AsyncMock()
     context = ctx(owner=True, dm=True)
     await cog.handle(context)
-    assert "diz-me" in context.reply.call_args.args[0]
+    assert context.reply.call_args.args[0] == "diz"
     cog.poliswag.get_cog.return_value.handle.assert_not_awaited()
 
 

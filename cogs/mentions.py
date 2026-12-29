@@ -64,7 +64,7 @@ from modules.public_conversation import (
 from modules.public_dumps import PublicDumps, dump_request
 from modules.public_map_context import PublicMapContext
 
-_GREETING = "Olá! Estou aqui — diz-me o que precisas. 🐸"
+_GREETING = "diz"
 
 
 def _reserved(name):
@@ -609,7 +609,7 @@ class Mentions(commands.Cog):
         if built is None:
             await self.respond(
                 ctx,
-                "Poli-poli! 💧 Não consegui montar essa lista agora. Tenta daqui a pouco.",
+                "Não consegui fazer essa lista agora. Tenta daqui a pouco.",
             )
             return
         name, data, _, caption = built

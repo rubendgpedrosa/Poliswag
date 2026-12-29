@@ -6,9 +6,13 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from modules.public_conversation import (
+    _GREETINGS,
+    _NEUTRAL_HELP,
+    _PRIVATE_REPLY,
     MentionLimiter,
     PublicConversation,
     event_name,
+    private_topic,
     public_number,
     safe_reply,
 )
@@ -43,7 +47,7 @@ async def test_private_requests_never_access_any_data(public, prompt):
     public.model = MagicMock(line=AsyncMock())
     reply = await public.reply(prompt)
     assert prompt not in reply
-    assert "Posso ajudar com Pokémon GO" in reply
+    assert reply in (_PRIVATE_REPLY, _NEUTRAL_HELP)
     for forbidden in (
         "código",
         "codigo",
@@ -84,7 +88,6 @@ async def test_private_requests_never_access_any_data(public, prompt):
     ],
 )
 def test_private_capability_topics_are_filtered(prompt):
-    from modules.public_conversation import private_topic
 
     assert private_topic(prompt) is True
 
@@ -106,7 +109,6 @@ def test_private_capability_topics_are_filtered(prompt):
     ],
 )
 def test_ordinary_community_questions_are_not_private(prompt):
-    from modules.public_conversation import private_topic
 
     assert private_topic(prompt) is False
 
@@ -219,11 +221,11 @@ async def test_non_empty_question_with_failed_model_is_not_a_greeting(public):
     reply = await public.reply("Olá! Tudo bem?")
     assert "piada" not in reply.lower()
     assert "Pergunta-me" not in reply
-    assert "Não consegui preparar" in reply
+    assert "Bloqueei agora" in reply
 
 
 async def test_bare_mention_still_gets_a_local_greeting(public):
-    assert "Pergunta-me" in await public.reply("")
+    assert await public.reply("") in _GREETINGS
 
 
 async def test_private_capability_output_falls_back_to_neutral_game_help(public):
@@ -231,7 +233,7 @@ async def test_private_capability_output_falls_back_to_neutral_game_help(public)
         line=AsyncMock(return_value="Posso alterar código, mas só o faynn autoriza.")
     )
     reply = await public.reply("Olá! Podes ajudar?")
-    assert "Posso ajudar com Pokémon GO" in reply
+    assert reply in (_PRIVATE_REPLY, _NEUTRAL_HELP)
     for forbidden in ("código", "faynn", "autoriza", "owner", "OpenAI", "Codex"):
         assert forbidden not in reply
 
@@ -538,8 +540,11 @@ def test_cooldown_memory_is_bounded(monkeypatch):
 async def test_generic_fallbacks_do_not_push_the_site(public):
     from modules import public_conversation as pc
 
-    for text in (pc._NEUTRAL_HELP, pc._UNAVAILABLE, pc._PRIVATE_REPLY, pc._GREETING):
+    fixed = (pc._NEUTRAL_HELP, pc._UNAVAILABLE, pc._PRIVATE_REPLY, *pc._GREETINGS)
+    for text in fixed:
         assert "pogoleiria.pt" not in text
+        # Not a help desk (owner, 2026-12-29): no list of what the bot can do.
+        assert len(text) < 100 and "ajudar" not in text and "Poli-poli" not in text
 
 
 @pytest.mark.parametrize(

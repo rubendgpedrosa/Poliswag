@@ -309,6 +309,7 @@ def test_agent_instructions_keep_only_per_request_rules():
     from modules.hermiswag_learning import LEARN_INSTRUCTIONS
 
     assert "óculos de sol" not in rules and "Professor Willow" not in rules
+    assert "tua Pokédex" not in rules and "em personagem" not in rules
     assert "tabela event" in rules and '{"reply": "..."}' in rules
     assert "capacidades privadas" in rules and "pogoleiria.pt/quests" in rules
     assert "Não guardes eventos" in LEARN_INSTRUCTIONS
