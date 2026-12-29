@@ -32,6 +32,7 @@ _TEST_ENV_DEFAULTS = {
     "SHUNDO_LEADERBOARD_ENABLED": "0",
     "SHINY_EVENT_DIGESTS_ENABLED": "false",
     "TRADES_CHANNEL_ID": "0",
+    "NEW_FORTS_CHANNEL_ID": "0",
     "TRAP_CHANNEL_ID": "0",
     "POKEDEX_URL": "https://pogoleiria.pt/pokedex",
     "WEBSTATS_URL": "https://pogoleiria.pt/webstats",
