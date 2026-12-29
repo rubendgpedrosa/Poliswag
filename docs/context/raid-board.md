@@ -47,7 +47,7 @@ A member asks "onde andam?" or "alguém a fazer raids?" in convívio. The bot an
 
 `state/raid-board.json` holds the ids of the board's messages and the groups. If a moderator deletes a board message, the next pass sends it again. If a moderator deletes a thread, its group ends.
 
-The boss icons on the buttons are emojis of the Discord application (`raid_<art name>`). The bot makes one for each new boss.
+The boss icons on the buttons are emojis of the Discord application (`raid_<art name>`). The bot makes one for each new boss. If the art does not load, the bot tries again after 30 minutes. The picture on top of the board follows the same rule.
 
 ## Turn it on
 

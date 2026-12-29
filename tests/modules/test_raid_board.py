@@ -78,7 +78,9 @@ def world(monkeypatch, tmp_path):
             side_effect=lambda _id: (_ for _ in ()).throw(_http(discord.NotFound, 404))
         )
         poliswag.fetch_application_emojis = AsyncMock(return_value=[])
-        poliswag.create_application_emoji = AsyncMock()
+        poliswag.create_application_emoji = AsyncMock(
+            return_value=discord.PartialEmoji(name="raid", id=1)
+        )
         return RaidBoard(poliswag)
 
     server.new_board = board
@@ -162,7 +164,9 @@ class TestBoardMessage:
         await board.tick()
         assert list(board._messages) == ["marinha", "leiria"]
 
-    async def test_an_emoji_discord_refuses_is_asked_for_once(self, world, monkeypatch):
+    async def test_an_emoji_discord_refuses_waits_for_the_retry(
+        self, world, monkeypatch
+    ):
         monkeypatch.setattr(RaidBoard, "_download", AsyncMock(return_value=b"png"))
         monkeypatch.setattr(raid_board, "draw_banner", MagicMock(return_value=b"png"))
         board = world.new_board()
@@ -172,6 +176,27 @@ class TestBoardMessage:
         await board.tick()
         assert create.await_count == 2  # the boss and the egg, one time each
         assert len(world.sent) == 1
+        world.clock.time.return_value = NOW + raid_board.ART_RETRY
+        create.side_effect = None
+        await board.tick()
+        await board.tick()
+        assert create.await_count == 4
+
+    async def test_a_picture_without_a_boss_is_drawn_again(self, world, monkeypatch):
+        # The DNS was away for a minute on 2026-12-29 and Lugia stayed missing.
+        draw = MagicMock(return_value=b"png")
+        monkeypatch.setattr(raid_board, "draw_banner", draw)
+        world.raids = [raid(end=NOW + 9000)]
+        board = world.new_board()
+        await board.tick()
+        await board.tick()
+        assert [call.args[2] for call in draw.call_args_list] == [[]]
+        monkeypatch.setattr(RaidBoard, "_download", AsyncMock(return_value=b"art"))
+        world.clock.time.return_value = NOW + raid_board.ART_RETRY
+        await board.tick()
+        world.clock.time.return_value = NOW + 2 * raid_board.ART_RETRY
+        await board.tick()
+        assert [call.args[2] for call in draw.call_args_list] == [[], [b"art"]]
 
 
 class TestGroups:

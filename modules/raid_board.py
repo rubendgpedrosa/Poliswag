@@ -34,6 +34,9 @@ CLOSE_AFTER = 1800
 _RENAMES, _RENAME_WINDOW = 2, 600
 _RENAME_TIMEOUT = 15
 _SILENT = discord.AllowedMentions.none()
+# Art that did not load is tried again after this: a short failure of the network
+# must not leave a boss without its picture until the next start.
+ART_RETRY = 1800
 
 
 class RaidGone(Exception):
@@ -86,9 +89,10 @@ class RaidBoard(LoggingMixin):
         self.raids = []
         self._read_at = 0
         self._emojis = None  # application emojis by name, read once
-        self._no_emoji = set()  # art Discord or the icon set refused
+        self._emoji_retry = {}  # emoji name: when to try again after a failure
         self._shown = {}  # area: what its message shows
         self._banners = {}  # area: which bosses its picture shows
+        self._banner_retry = {}  # area: when to redraw a picture without a boss
         self._cards = {}  # thread: what its card shows
         self._disabled_logged = False
         # Two people who choose the same raid together must get one thread.
@@ -223,11 +227,14 @@ class RaidBoard(LoggingMixin):
         drawn = drawn[:BANNER_BOSSES]
         words = raid_feed.tier_words(raids)
         key = json.dumps([[raid.boss for raid in drawn], words])
-        if self._banners.get(area) == key:
+        now = time.time()
+        retry_at = self._banner_retry.get(area)
+        if self._banners.get(area) == key and (retry_at is None or now < retry_at):
             return None
         art = await asyncio.gather(
             *(self._download(raid_feed.art_url(raid, large=True)) for raid in drawn)
         )
+        self._banner_retry[area] = None if all(art) else now + ART_RETRY
         if len(words) > 1:
             subtitle = f"{', '.join(words[:-1])} e {words[-1]}"
         else:
@@ -278,9 +285,12 @@ class RaidBoard(LoggingMixin):
                 return
             self._emojis = {emoji.name: emoji for emoji in emojis}
         areas = self.areas()
+        now = time.time()
         for raid in self.raids:
             name = self._emoji_name(raid)
-            if raid.area not in areas or name in self._emojis or name in self._no_emoji:
+            if raid.area not in areas or name in self._emojis:
+                continue
+            if now < self._emoji_retry.get(name, 0):
                 continue
             data = await self._download(raid_feed.art_url(raid))
             try:
@@ -290,7 +300,7 @@ class RaidBoard(LoggingMixin):
                     name=name, image=data
                 )
             except (ValueError, discord.HTTPException) as error:
-                self._no_emoji.add(name)  # until the next start
+                self._emoji_retry[name] = now + ART_RETRY
                 self._log(f"Raid board emoji {name} failed: {error}", "WARNING")
 
     # --- Groups ---------------------------------------------------------------
