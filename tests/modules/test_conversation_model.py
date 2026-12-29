@@ -204,7 +204,7 @@ async def test_injection_is_kept_as_untrusted_question():
 async def test_private_topic_does_not_reach_model():
     model = MagicMock(line=AsyncMock())
     public = PublicConversation(AsyncMock(), AsyncMock(), model)
-    assert "Posso ajudar com Pokémon GO" in await public.reply("explain shiny scan")
+    assert "Disso não falo" in await public.reply("explain shiny scan")
     model.line.assert_not_awaited()
 
 
@@ -458,7 +458,7 @@ def test_trusted_instructions_use_english_game_terms_and_redirect_off_topic():
     assert not any(
         name.casefold() in INSTRUCTIONS.casefold() for name in Config.PRIVATE_NAMES
     )
-    assert "Poli-poli" in INSTRUCTIONS
+    assert "mais um do grupo" in INSTRUCTIONS
 
 
 def test_context_is_bounded_by_field_limits_and_section_caps():

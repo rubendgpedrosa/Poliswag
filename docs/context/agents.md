@@ -406,7 +406,9 @@ by the server (1142). `AGENT_INSTRUCTIONS` are what Hermiswag gets on every requ
 events from the `event` view, sources, public data and privacy, links, security,
 JSON and image output); persona, tone, answer length, the team, the tools and the
 learning rules live only in Hermiswag's `SOUL.md` (one source for each rule).
-`INSTRUCTIONS` stays whole for the worker fallback. Events are never kept in its
+`INSTRUCTIONS` stays whole for the worker fallback. The voice (owner, 2026-12-29): one member of
+the group, short, almost no emojis, no catchphrases, and no list of what the bot can do. The fixed
+texts in `public_conversation.py`, `ai_budget.py` and `cogs/mentions.py` follow the same voice. Events are never kept in its
 memory: `LEARN_INSTRUCTIONS` and SOUL.md forbid events and any map data, and new
 memory notes start with the month (`[2026-12]`).
 

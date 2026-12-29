@@ -13,10 +13,7 @@ from modules.state_store import StateFile
 
 # The busiest day since 2026-11-11 had 45 runs, and a normal day has 6.
 RUNS_PER_DAY = 150
-LIMIT_REPLY = (
-    "Poli-poli! 💧 Hoje já respondi a tantas perguntas que cheguei ao meu "
-    "limite diário. Pergunta-me outra vez amanhã!"
-)
+LIMIT_REPLY = "Hoje já falei demais e cheguei ao meu limite diário. Amanhã há mais."
 _LISBON = ZoneInfo("Europe/Lisbon")
 
 

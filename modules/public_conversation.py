@@ -7,6 +7,7 @@ never enter a reply.
 """
 
 import asyncio
+import random
 import re
 import time
 import unicodedata
@@ -70,34 +71,21 @@ _CAPABILITY = re.compile(
     r")",
     re.I,
 )
+# Short and plain, as the members write (owner, 2026-12-29): a text that lists
+# what the bot can do reads as a help desk.
 _PRIVATE_REPLY = (
-    "Poli-poli! 💧 Isso não vem na minha Pokédex. Posso ajudar com Pokémon GO "
-    "e a comunidade PoGoLeiria: mapa, spawns, Raids, Quests, Eggs, Lures, "
-    "eventos, dicas de jogo e links úteis. O que queres saber, treinador?"
+    "Disso não falo aqui. Se o site te estiver a dar problemas, fala com um "
+    "moderador."
 )
-_NEUTRAL_HELP = (
-    "Poli-poli! 💧 Posso ajudar com Pokémon GO e a comunidade PoGoLeiria: "
-    "counters, types, Raids, Quests, Eggs, Lures, eventos, spawns e dicas de "
-    "jogo. Pergunta à vontade!"
-)
+_NEUTRAL_HELP = "Essa não te sei responder como deve ser. Pergunta de outra maneira."
 # Generic fallbacks carry no link; only map answers point to the map.
-_UNAVAILABLE = (
-    "Não consegui preparar uma resposta agora, fiquei às voltas como um "
-    "Poliwag tonto. 🌀 Tenta outra vez daqui a pouco!"
-)
+_UNAVAILABLE = "Bloqueei agora. Tenta outra vez daqui a pouco."
 _MAP_UNAVAILABLE = (
-    "Agora não tenho uma amostra fresquinha do mapa para responder a isso. 💧 "
-    "Espreita https://pogoleiria.pt/mapa ou tenta daqui a pouco."
+    "Agora não consigo ver o mapa. Espreita https://pogoleiria.pt/mapa ou "
+    "tenta daqui a pouco."
 )
-_MODEL_UNAVAILABLE = (
-    "Não consegui gerar uma resposta agora, mas o mapa ao vivo está em "
-    "https://pogoleiria.pt/mapa. 💧"
-)
-_GREETING = (
-    "Poli-poli! 💧 Sou o Poliswag, o Poliwag com mais estilo da comunidade "
-    "PoGoLeiria. Pergunta-me sobre Pokémon GO, spawns, Raids, Quests, eventos "
-    "ou o mapa da comunidade!"
-)
+_MODEL_UNAVAILABLE = "Bloqueei agora, mas o mapa está aqui: https://pogoleiria.pt/mapa"
+_GREETINGS = ("diz", "sim?", "tou aqui")
 
 # Public output screening: game terms, numbers, accents and line breaks pass;
 # code, credentials, internal paths, mentions and foreign links do not.
@@ -432,7 +420,7 @@ class PublicConversation:
             return _PRIVATE_REPLY
         question = clean_question(text)
         if not question:
-            return _GREETING
+            return random.choice(_GREETINGS)
         topic = normalized(question)
         kind = "greeting"
         if _STATS.search(topic) and (
