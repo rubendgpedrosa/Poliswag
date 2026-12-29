@@ -27,6 +27,7 @@ A thread exists only after a member opens it. The board shows the open groups wi
 - **Tiers.** The board shows only the tiers that need a group: 5★, Mega, Primal, Ultra Beast, Elite, Super Mega and Shadow 5★. The site uses the same list (`open` in its `lib/game-labels.ts`).
 - **Time left.** A raid leaves the board five minutes before it ends.
 - **One raid, one group.** The key of a raid is the Gym and the opening time. It does not change when the egg opens. A lock prevents two threads for the same raid.
+- **Who is in a group.** `2 vão` counts the members who pressed a button. `mais 1 no chat` counts the members who only wrote in the thread. The bot reads the members of each thread one time in each scheduler pass. The board does not show a group that has nobody in it.
 - **The group moves.** **Próxima raid** keeps the people and the thread and changes the Gym. It shows the 25 nearest raids of the same zone that have no group. A member of one zone cannot always see the chats of another zone.
 - **Names of threads.** Discord takes two renames in ten minutes. A later scheduler pass does the third one. The card is always correct.
 - **End.** The bot archives and locks the thread 30 minutes after the raid ends.
