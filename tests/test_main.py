@@ -206,7 +206,7 @@ async def test_bot_starts_when_poracle_is_unavailable_and_recovers(mocker):
         "EventManager EventStats QuestExporter MegaExporter AccountMonitor PoracleClient "
         "DeviceManager PageViewStats TradePlayerStore TradeStats LureWatcher StackRecovery "
         "AccountGuard EventNotices TradeAnnouncer TradeDM TradeDigest HundoAlerts "
-        "ShinyOdds ShinyAvailability ShinyAlerts TrackingHealth"
+        "ShinyOdds ShinyAvailability ShinyAlerts TrackingHealth FortWatcher"
     ).split():
         mocker.patch(f"main.{name}")
     bot = Poliswag()

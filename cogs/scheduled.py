@@ -309,6 +309,7 @@ class Scheduled(commands.Cog):
                     lambda: self._check_tracking_health(),
                     every=900,
                 ),
+                Step("new_forts", lambda: poliswag.fort_watcher.tick(), every=300),
                 # Last: a masterfile reload exports the megas, which fetches
                 # from PokeAPI and has taken over a minute.
                 Step(

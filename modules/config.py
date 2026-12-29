@@ -80,6 +80,8 @@ class Config:
     MOD_CHANNEL_ID = int(os.environ.get("MOD_CHANNEL_ID", "0"))
     ACCOUNTS_CHANNEL_ID = int(os.environ.get("ACCOUNTS_CHANNEL_ID", "0"))
     TRADES_CHANNEL_ID = int(os.environ.get("TRADES_CHANNEL_ID", "0"))
+    # New Pokéstops and Gyms (modules/fort_watcher.py); 0 = off.
+    NEW_FORTS_CHANNEL_ID = int(os.environ.get("NEW_FORTS_CHANNEL_ID", "0"))
     # Honeypot channel: real members have no reason to post here, so anyone
     # who does is almost certainly a spam bot indiscriminately posting into
     # every channel it can see. See cogs/moderation.py.
