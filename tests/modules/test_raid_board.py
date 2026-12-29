@@ -58,7 +58,7 @@ class FakeDiscord:
 @pytest.fixture
 def world(monkeypatch, tmp_path):
     monkeypatch.setattr(Config, "STATE_DIR", str(tmp_path))
-    monkeypatch.setattr(Config, "RAID_BOARD_CHANNEL_ID", 99)
+    monkeypatch.setattr(Config, "RAID_BOARD_CHANNELS", {"leiria": 99})
     clock = MagicMock(time=MagicMock(return_value=NOW))
     monkeypatch.setattr(raid_board, "time", clock)
     server = FakeDiscord()
@@ -96,7 +96,7 @@ KEY = raid().key
 
 class TestBoardMessage:
     async def test_off_without_a_channel(self, world, monkeypatch):
-        monkeypatch.setattr(Config, "RAID_BOARD_CHANNEL_ID", 0)
+        monkeypatch.setattr(Config, "RAID_BOARD_CHANNELS", {})
         board = world.new_board()
         await board.tick()
         await board.tick()
@@ -159,10 +159,23 @@ class TestBoardMessage:
         assert len(world.edits) == 1
 
     async def test_only_the_configured_zones(self, world, monkeypatch):
-        monkeypatch.setattr(Config, "RAID_BOARD_AREAS", ("marinha", "leiria", "nada"))
+        channels = {"marinha": 98, "leiria": 99, "nada": 97}
+        monkeypatch.setattr(Config, "RAID_BOARD_CHANNELS", channels)
+        marinha = MagicMock(id=98)
+        marinha.send = AsyncMock(return_value=MagicMock(id=700))
         board = world.new_board()
+        board.poliswag.get_channel = {98: marinha, 99: world.channel}.get
         await board.tick()
-        assert list(board._messages) == ["marinha", "leiria"]
+        # Each zone in its own channel.
+        assert board._messages == {"leiria": 501, "marinha": 700}
+
+    async def test_a_zone_that_fails_does_not_stop_the_others(self, world, monkeypatch):
+        channels = {"leiria": 98, "marinha": 99}
+        monkeypatch.setattr(Config, "RAID_BOARD_CHANNELS", channels)
+        board = world.new_board()  # channel 98 does not exist
+        with pytest.raises(discord.NotFound):
+            await board.tick()
+        assert board._messages == {"marinha": 501}
 
     async def test_an_emoji_discord_refuses_waits_for_the_retry(
         self, world, monkeypatch

@@ -8,7 +8,7 @@ cogs/raids.py answers them, so they still work after a restart.
 import discord
 from discord import ui
 
-from modules import raid_feed
+from modules import raid_feed, scan_areas
 
 BANNER = "raids.png"
 MAP_URL = "https://pogoleiria.pt/mapa/gym/{}?o=grupo-raid"
@@ -55,16 +55,15 @@ def _starts(group, now) -> str:
     return f"{verb} às {_at(group.start)}"
 
 
-def groups_text(groups, channel_id) -> str:
-    """The answer to "onde andam?": the open groups, without names."""
+def groups_text(groups) -> str:
+    """The answer to "onde andam?": the open groups, without names of people."""
     lines = [
         f"- **{_escape(group.raid.name)}** em {_escape(group.raid.gym)}, "
-        f"às {_at(group.start)} ({going(group.people)})"
+        f"{scan_areas.label(group.raid.area)} · às {_at(group.start)} · "
+        f"{going(group.people)} · <#{group.thread}>"
         for group in sorted(groups, key=lambda g: g.start)[:MAX_GROUPS]
     ]
-    return "\n".join(
-        ["Grupos de raids abertos agora:", *lines, f"Entra em <#{channel_id}>."]
-    )
+    return "\n".join(["Grupos de raids abertos agora:", *lines])
 
 
 def _view(*items) -> ui.LayoutView:
