@@ -4,7 +4,7 @@ Read this before you change `modules/raid_*.py` or `cogs/raids.py`.
 
 ## What it is
 
-The channel `RAID_BOARD_CHANNEL_ID` holds one message for each zone. The bot edits the message and does not send new ones, so the channel makes no noise.
+Each zone in `RAID_BOARD_CHANNELS` has its own channel, in the category of that zone. The channel holds one message. The bot edits the message and does not send new ones, so the channel makes no noise.
 
 1. A member presses a boss (or the eggs of a tier) on the board.
 2. The bot shows that member the list of Gyms. Nobody else sees the list.
@@ -27,7 +27,7 @@ A thread exists only after a member opens it. The board shows the open groups wi
 - **Tiers.** The board shows only the tiers that need a group: 5★, Mega, Primal, Ultra Beast, Elite, Super Mega and Shadow 5★. The site uses the same list (`open` in its `lib/game-labels.ts`).
 - **Time left.** A raid leaves the board five minutes before it ends.
 - **One raid, one group.** The key of a raid is the Gym and the opening time. It does not change when the egg opens. A lock prevents two threads for the same raid.
-- **The group moves.** **Próxima raid** keeps the people and the thread and changes the Gym. It shows the 25 nearest raids that have no group.
+- **The group moves.** **Próxima raid** keeps the people and the thread and changes the Gym. It shows the 25 nearest raids of the same zone that have no group. A member of one zone cannot always see the chats of another zone.
 - **Names of threads.** Discord takes two renames in ten minutes. A later scheduler pass does the third one. The card is always correct.
 - **End.** The bot archives and locks the thread 30 minutes after the raid ends.
 - **No mentions.** The bot sends every message with `AllowedMentions.none()`.
@@ -41,7 +41,7 @@ A thread exists only after a member opens it. The board shows the open groups wi
 
 ## "Onde andam?"
 
-A member asks "onde andam?" or "alguém a fazer raids?" in convívio. The bot answers with the open groups, without names of people. It answers one time in 30 minutes, and only if a group is open.
+A member asks "onde andam?" or "alguém a fazer raids?" in convívio. The bot answers with the open groups of all zones and a link to each chat, without names of people. It answers one time in 30 minutes, and only if a group is open.
 
 ## State
 
@@ -51,11 +51,9 @@ The boss icons on the buttons are emojis of the Discord application (`raid_<art 
 
 ## Turn it on
 
-1. Make the channel. Let the members see it, and do not let them write in it or make threads.
-2. Let the members write in threads.
-3. Set `RAID_BOARD_CHANNEL_ID` in `.env`.
-4. Set `RAID_BOARD_AREAS` to the area keys, in the order from top to bottom. The default is `leiria`.
-5. Start the bot again with `make deploy`.
-6. Give the channel to a role only after the board is there.
+1. Make the channel `<zone>-raids` in the category of the zone. Do not let the members see it yet.
+2. Add `<area key>:<channel id>` to `RAID_BOARD_CHANNELS` in `.env`. Put a comma between two zones.
+3. Start the bot again with `make deploy`.
+4. When the board is there, let the role of the zone see the channel and write in threads. Do not let the role write in the channel or make threads.
 
-To turn it off, set `RAID_BOARD_CHANNEL_ID=0`, deploy, and delete the channel.
+To turn off one zone, remove it from `RAID_BOARD_CHANNELS`, deploy, and delete its channel.

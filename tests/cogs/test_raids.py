@@ -17,7 +17,7 @@ from tests.raid_data import NOW, egg, raid
 
 @pytest.fixture
 def cog(monkeypatch):
-    monkeypatch.setattr(Config, "RAID_BOARD_CHANNEL_ID", 99)
+    monkeypatch.setattr(Config, "RAID_BOARD_CHANNELS", {"leiria": 99})
     monkeypatch.setattr(raids_cog, "time", MagicMock(time=lambda: NOW))
     poliswag = MagicMock()
     poliswag.user.id = 1
@@ -131,6 +131,7 @@ async def test_the_next_raid_leaves_out_gyms_with_a_group(cog):
     view = interaction.followup.send.await_args.kwargs["view"]
     (select,) = [i for i in view.walk_children() if isinstance(i, discord.ui.Select)]
     assert [option.label for option in select.options] == ["Fonte Luminosa"]
+    cog.board.current.assert_awaited_once_with("leiria")
 
 
 async def test_no_next_raid(cog):
@@ -286,7 +287,7 @@ class TestWhereAreYou:
         ]
         for message in messages:
             await cog.on_message(message)
-        monkeypatch.setattr(Config, "RAID_BOARD_CHANNEL_ID", 0)
+        monkeypatch.setattr(Config, "RAID_BOARD_CHANNELS", {})
         messages.append(self._asked(cog))
         await cog.on_message(messages[-1])
         for message in messages:

@@ -88,7 +88,7 @@ class Raids(commands.Cog):
     async def _tell_groups(self, message):
         """Answer "onde andam?" in convívio, only while a group is open."""
         if (
-            not Config.RAID_BOARD_CHANNEL_ID
+            not Config.RAID_BOARD_CHANNELS
             or message.channel.id != Config.CONVIVIO_CHANNEL_ID
             # A tag gets its own answer (cogs/mentions.py).
             or self.poliswag.user in message.mentions
@@ -102,7 +102,7 @@ class Raids(commands.Cog):
         self._told_at = time.time()
         try:
             await message.reply(
-                raid_views.groups_text(groups, Config.RAID_BOARD_CHANNEL_ID),
+                raid_views.groups_text(groups),
                 mention_author=False,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
@@ -116,12 +116,12 @@ class Raids(commands.Cog):
         shows the groups already, so the bot's own lines go."""
         started = (
             message.type is discord.MessageType.thread_created
-            and message.channel.id == Config.RAID_BOARD_CHANNEL_ID
+            and message.channel.id in Config.RAID_BOARD_CHANNELS.values()
         )
         pinned = (
             message.type is discord.MessageType.pins_add
             and getattr(message.channel, "parent_id", None)
-            == Config.RAID_BOARD_CHANNEL_ID
+            in Config.RAID_BOARD_CHANNELS.values()
         )
         if started or pinned:
             try:
@@ -147,7 +147,11 @@ class Raids(commands.Cog):
         try:
             await handler(interaction, *args)
         except RaidGone:
-            await self._answer(interaction, _GONE.format(Config.RAID_BOARD_CHANNEL_ID))
+            # From a group's chat, the board is in the channel above it.
+            board = getattr(interaction.channel, "parent_id", None)
+            await self._answer(
+                interaction, _GONE.format(board or interaction.channel_id)
+            )
         except GroupClosed:
             await self._answer(interaction, _CLOSED)
         except GroupTaken as taken:
@@ -232,7 +236,8 @@ class Raids(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         raids = [
             raid
-            for raid in await self.board.current()
+            # Only this zone: not everybody here can see another one's chats.
+            for raid in await self.board.current(group.raid.area)
             if self.board.group_at(raid.key) is None
         ]
         if not raids:

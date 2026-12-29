@@ -1,7 +1,7 @@
 """The raid board of each zone and the groups people open from it.
 
-One message for each zone in RAID_BOARD_CHANNEL_ID, edited in place and never
-sent again, so the channel makes no noise. A group is a Discord thread for one
+Each zone in RAID_BOARD_CHANNELS has its own channel with one message, edited in
+place and never sent again, so the channel makes no noise. A group is a Discord thread for one
 raid at one Gym. It exists from the first person who opens it until half an
 hour after the raid ends, and it can move to another Gym with the same people.
 
@@ -103,9 +103,9 @@ class RaidBoard(LoggingMixin):
     # --- The scheduler's step -------------------------------------------------
 
     async def tick(self):
-        if not Config.RAID_BOARD_CHANNEL_ID:
+        if not Config.RAID_BOARD_CHANNELS:
             if not self._disabled_logged:
-                self._log("RAID_BOARD_CHANNEL_ID is unset; raid board disabled", "INFO")
+                self._log("RAID_BOARD_CHANNELS is unset; raid board disabled", "INFO")
                 self._disabled_logged = True
             return
         await self.refresh()
@@ -113,12 +113,18 @@ class RaidBoard(LoggingMixin):
         async with self._groups_lock:
             for group in list(self.groups.values()):
                 await self._keep(group)
+        failure = None
         for area in self.areas():
-            await self.show(area)
+            try:
+                await self.show(area)
+            except discord.HTTPException as error:
+                failure = error  # the other zones still get their update
+        if failure:
+            raise failure
 
     def areas(self):
-        active = scan_areas.active_keys()
-        return [area for area in Config.RAID_BOARD_AREAS if area in active]
+        channels = Config.RAID_BOARD_CHANNELS
+        return [area for area in scan_areas.active_keys() if area in channels]
 
     async def refresh(self):
         now = time.time()
@@ -147,11 +153,10 @@ class RaidBoard(LoggingMixin):
 
     # --- The board ------------------------------------------------------------
 
-    async def _channel(self):
-        channel = self.poliswag.get_channel(Config.RAID_BOARD_CHANNEL_ID)
-        return channel or await self.poliswag.fetch_channel(
-            Config.RAID_BOARD_CHANNEL_ID
-        )
+    async def _channel(self, area):
+        channel_id = Config.RAID_BOARD_CHANNELS[area]
+        channel = self.poliswag.get_channel(channel_id)
+        return channel or await self.poliswag.fetch_channel(channel_id)
 
     async def show(self, area):
         """Bring one zone's message up to date; nothing to send is no request."""
@@ -189,7 +194,7 @@ class RaidBoard(LoggingMixin):
         task.add_done_callback(self._updates.discard)
 
     async def _send(self, area, view, banner) -> bool:
-        channel = await self._channel()
+        channel = await self._channel(area)
         files = {}
         if banner:
             _bosses, png = banner
@@ -372,7 +377,6 @@ class RaidBoard(LoggingMixin):
                 return group
             if other is not None:
                 raise GroupTaken(other.thread)
-            left = group.raid.area
             group.raid = raid
             group.start = raid_feed.suggest_start(raid, time.time())
             self._save()
@@ -385,8 +389,7 @@ class RaidBoard(LoggingMixin):
                 f"<{raid_views.MAP_URL.format(raid.gym_id)}>",
             )
             await self._rename(group)
-        for area in {left, raid.area} & set(self.areas()):
-            self.show_later(area)
+        self.show_later(raid.area)
         return group
 
     def forget(self, thread_id):
@@ -396,7 +399,7 @@ class RaidBoard(LoggingMixin):
             self._save()
 
     async def _create(self, raid, user):
-        channel = await self._channel()
+        channel = await self._channel(raid.area)
         group = Group(
             thread=0, raid=raid, start=raid_feed.suggest_start(raid, time.time())
         )

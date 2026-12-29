@@ -204,11 +204,12 @@ class TestCard:
 
 def test_the_answer_to_where_are_you():
     later = _group(2, raid(gym="Sé"), start=NOW + 900, people={"1": "go", "2": "go"})
-    assert raid_views.groups_text([later, _group(1)], 99) == (
+    assert raid_views.groups_text([later, _group(1)]) == (
         "Grupos de raids abertos agora:\n"
-        f"- **Thundurus (Therian)** em Skatepark, às <t:{NOW + 720}:t> (1 vai)\n"
-        f"- **Thundurus (Therian)** em Sé, às <t:{NOW + 900}:t> (2 vão)\n"
-        "Entra em <#99>."
+        f"- **Thundurus (Therian)** em Skatepark, Leiria · às <t:{NOW + 720}:t> · "
+        "1 vai · <#1>\n"
+        f"- **Thundurus (Therian)** em Sé, Leiria · às <t:{NOW + 900}:t> · "
+        "2 vão · <#2>"
     )
 
 
