@@ -228,7 +228,7 @@ def test_the_banner_takes_any_number_of_bosses():
     for count in (0, 1, 5, 9):
         png = draw_banner("Raids · Leiria", "Mega", [_sprite((512, 300))] * count)
         with Image.open(io.BytesIO(png)) as image:
-            assert image.size == (1100, 560)
+            assert image.size == (1100, 560 if count else 230)
 
 
 def test_the_banner_survives_an_empty_drawing():
