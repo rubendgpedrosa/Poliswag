@@ -185,6 +185,22 @@ class TestGroups:
         thread.send.return_value.pin.assert_awaited_once()
         assert group.people == {"10": "go"}
 
+    async def test_the_board_shows_the_new_group(self, world):
+        board = world.new_board()
+        await board.tick()
+        await board.open(KEY, _person())
+        await asyncio.gather(*board._updates)
+        ((_message_id, options),) = world.edits
+        assert "Entrar" in str(options["view"].to_components())
+
+    async def test_a_board_that_cannot_be_edited_does_not_stop_a_group(self, world):
+        board = world.new_board()
+        world.channel.send.side_effect = _http(discord.HTTPException, 500)
+        group = await board.open(KEY, _person())
+        await asyncio.gather(*board._updates)
+        assert board.groups == {group.thread: group}
+        assert board.poliswag.utility.log_to_file.call_args.args[1] == "WARNING"
+
     async def test_two_people_at_the_same_moment_get_one_chat(self, world):
         board = world.new_board()
         first, second = await asyncio.gather(

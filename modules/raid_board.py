@@ -94,6 +94,7 @@ class RaidBoard(LoggingMixin):
         # Two people who choose the same raid together must get one thread.
         self._groups_lock = asyncio.Lock()
         self._board_lock = asyncio.Lock()
+        self._updates = set()  # board updates still running
 
     # --- The scheduler's step -------------------------------------------------
 
@@ -168,6 +169,20 @@ class RaidBoard(LoggingMixin):
                 return
             if await self._send(area, view, banner):
                 self._shown[area] = shown
+
+    def show_later(self, area):
+        """Update the board after a press, without making that person wait for
+        it. If it fails, the next pass does it."""
+
+        async def update():
+            try:
+                await self.show(area)
+            except Exception as error:
+                self._log(f"Raid board {area} not updated: {error!r}", "WARNING")
+
+        task = asyncio.create_task(update())
+        self._updates.add(task)
+        task.add_done_callback(self._updates.discard)
 
     async def _send(self, area, view, banner) -> bool:
         channel = await self._channel()
@@ -307,14 +322,14 @@ class RaidBoard(LoggingMixin):
             if group is None:
                 group = await self._create(raid, user)
             await self._add(group, user)
-        await self.show(raid.area)
+        self.show_later(raid.area)
         return group
 
     async def join(self, thread_id, user, how="go"):
         async with self._groups_lock:
             group = self.group(thread_id)
             await self._add(group, user, how)
-        await self.show(group.raid.area)
+        self.show_later(group.raid.area)
         return group
 
     async def leave(self, thread_id, user):
@@ -326,7 +341,7 @@ class RaidBoard(LoggingMixin):
             thread = await self._thread(group)
             if thread is not None:
                 await thread.remove_user(user)
-        await self.show(group.raid.area)
+        self.show_later(group.raid.area)
 
     async def set_start(self, thread_id, start):
         async with self._groups_lock:
@@ -335,7 +350,7 @@ class RaidBoard(LoggingMixin):
             self._save()
             await self._draw_card(group)
             await self._say(group, f"Nova hora: **{raid_feed.clock(start)}**.")
-        await self.show(group.raid.area)
+        self.show_later(group.raid.area)
 
     async def move(self, thread_id, key):
         """The same people and chat, at another Gym."""
@@ -361,7 +376,7 @@ class RaidBoard(LoggingMixin):
             )
             await self._rename(group)
         for area in {left, raid.area} & set(self.areas()):
-            await self.show(area)
+            self.show_later(area)
         return group
 
     def forget(self, thread_id):
