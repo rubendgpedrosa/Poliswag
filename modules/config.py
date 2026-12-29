@@ -82,6 +82,14 @@ class Config:
     TRADES_CHANNEL_ID = int(os.environ.get("TRADES_CHANNEL_ID", "0"))
     # New Pokéstops and Gyms (modules/fort_watcher.py); 0 = off.
     NEW_FORTS_CHANNEL_ID = int(os.environ.get("NEW_FORTS_CHANNEL_ID", "0"))
+    # The raid board (modules/raid_board.py): one message per zone, and a
+    # thread per group. 0 turns it off. The zones are area keys, top to bottom.
+    RAID_BOARD_CHANNEL_ID = int(os.environ.get("RAID_BOARD_CHANNEL_ID", "0"))
+    RAID_BOARD_AREAS = tuple(
+        part.strip()
+        for part in os.environ.get("RAID_BOARD_AREAS", "leiria").split(",")
+        if part.strip()
+    )
     # Honeypot channel: real members have no reason to post here, so anyone
     # who does is almost certainly a spam bot indiscriminately posting into
     # every channel it can see. See cogs/moderation.py.

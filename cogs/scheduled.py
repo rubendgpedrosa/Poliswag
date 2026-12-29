@@ -251,6 +251,7 @@ class Scheduled(commands.Cog):
                 ),
                 Step("quest_export", lambda: self._check_quest_export()),
                 Step("lure_presence", lambda: self._update_lure_status()),
+                Step("raid_board", lambda: poliswag.raid_board.tick()),
                 Step("trade_announcer", lambda: poliswag.trade_announcer.tick()),
                 Step("trade_dm", lambda: poliswag.trade_dm.tick()),
                 Step("hundo_alerts", lambda: poliswag.hundo_alerts.tick()),

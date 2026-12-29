@@ -36,6 +36,7 @@ from modules.permissions import is_owner
 from modules.poracle_client import PoracleClient
 from modules.quest_exporter import QuestExporter
 from modules.quest_search import QuestSearch
+from modules.raid_board import RaidBoard
 from modules.role_manager import RoleManager
 from modules.scanner_manager import ScannerManager
 from modules.scanner_status import ScannerStatus
@@ -105,6 +106,7 @@ class Poliswag(commands.Bot):
         # other service, so that cog only decides when.
         self.event_notices = EventNotices(self)
         self.trade_announcer = TradeAnnouncer(self)
+        self.raid_board = RaidBoard(self)
         self.trade_dm = TradeDM(self)
         self.trade_digest = TradeDigest(self)
         self.hundo_alerts = HundoAlerts(self)
@@ -278,6 +280,7 @@ class Poliswag(commands.Bot):
         await self.load_extension("cogs.known_issues")
         await self.load_extension("cogs.announcements")
         await self.load_extension("cogs.giveaways")
+        await self.load_extension("cogs.raids")
         await self.load_extension("cogs.update_plan")
         await self.load_extension("cogs.shiny")
         await self.load_extension("cogs.shiny_access_requests")

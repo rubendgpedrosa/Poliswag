@@ -114,6 +114,7 @@ def _make_poliswag():
     # The services the scheduler runs are built by the bot (main.py). Real
     # ones here too, so a pass exercises them the way production does.
     poliswag.event_notices = EventNotices(poliswag)
+    poliswag.raid_board.tick = AsyncMock()
     poliswag.trade_announcer = TradeAnnouncer(poliswag)
     poliswag.trade_dm = TradeDM(poliswag)
     poliswag.trade_digest = TradeDigest(poliswag)
@@ -559,7 +560,7 @@ class TestStepGroups:
 
     def test_every_step_is_in_exactly_one_loop(self, cog):
         names = [step.name for steps in cog._runner.loops.values() for step in steps]
-        assert len(names) == len(set(names)) == 24
+        assert len(names) == len(set(names)) == 25
 
     def test_alerts_keep_the_order_the_shiny_steps_rely_on(self, cog):
         names = [step.name for step in cog._runner.loops["alerts"]]
