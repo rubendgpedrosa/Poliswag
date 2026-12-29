@@ -7,6 +7,7 @@ MAX_PUBLIC the moderators decide first. See docs/context/new-forts.md.
 """
 
 import asyncio
+import io
 import time
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from modules.embeds import build_embed
 from modules.locale_pt import join_pt
 from modules.logging_mixin import LoggingMixin
 from modules.permissions import is_mod
+from modules.stat_card import PANEL_W, RENDER_SCALE, StatCard
 from modules.state_store import StateFile
 
 MAX_PUBLIC = 5
@@ -96,11 +98,58 @@ def _map_button(path):
     )
 
 
-def build_view(places) -> discord.ui.LayoutView:
-    """The public message for `places` (dicts with kind, id, name, url, area).
+def _place_button(place):
+    if place["kind"] == "stop":
+        return _map_button(f"/pokestop/{place['id']}?o=nova-pokestop")
+    return _map_button(f"/gym/{place['id']}?o=novo-gym")
 
-    Up to _LIST_LIMIT places are shown one by one, more as counts per zone.
-    """
+
+def _zone_line(place) -> str:
+    # "Zona: X" and not "em X": the article depends on the zone name.
+    return f"Zona: {scan_areas.label(place['area'])}"
+
+
+def _card(place) -> StatCard:
+    """The place as a panel of the bot's image board, without numbers."""
+    photo = place["url"] or ""
+    if "googleusercontent.com/" in photo and "=" not in photo:
+        # The plain link gives 512 px; this asks for the width of the panel.
+        photo += f"=w{PANEL_W * RENDER_SCALE}"
+    return StatCard(
+        kicker=_KINDS[place["kind"]][2],
+        hero=None,
+        title=place["name"],
+        image=photo,
+        ended=_zone_line(place),
+    )
+
+
+def _image_name(index) -> str:
+    return f"local-novo-{index + 1}.png"
+
+
+def build_image_view(places) -> discord.ui.LayoutView:
+    """The public message with one image per place, each with its map button.
+    One tall image for all would be too small to read in Discord."""
+    view = discord.ui.LayoutView(timeout=None)
+    # Text, because a notification shows no image.
+    view.add_item(discord.ui.TextDisplay(f"**{_heading(places)}**"))
+    for index, place in enumerate(places):
+        line = f"{_KINDS[place['kind']][2]}: {place['name']}. {_zone_line(place)}"
+        view.add_item(
+            discord.ui.MediaGallery(
+                discord.MediaGalleryItem(
+                    f"attachment://{_image_name(index)}", description=line
+                )
+            )
+        )
+        view.add_item(_place_button(place))
+    return view
+
+
+def build_view(places) -> discord.ui.LayoutView:
+    """The public message without images, for more than _LIST_LIMIT places
+    (counts per zone) and for when an image could not be drawn."""
     box = discord.ui.Container(
         discord.ui.TextDisplay(f"## {_heading(places)}"),
         accent_color=Config.EMBED_COLOR,
@@ -112,8 +161,7 @@ def build_view(places) -> discord.ui.LayoutView:
         mixed = len({place["kind"] for place in places}) > 1
         for place in places:
             name = discord.utils.escape_markdown(place["name"])
-            # "Zona: X" and not "em X": the article depends on the zone name.
-            detail = f"Zona: {scan_areas.label(place['area'])}"
+            detail = _zone_line(place)
             if mixed:
                 detail = f"{_KINDS[place['kind']][2]} · {detail}"
             text = discord.ui.TextDisplay(f"### {name}\n{detail}")
@@ -126,12 +174,7 @@ def build_view(places) -> discord.ui.LayoutView:
                 box.add_item(discord.ui.Section(text, accessory=photo))
             else:
                 box.add_item(text)
-            path = (
-                f"/pokestop/{place['id']}?o=nova-pokestop"
-                if place["kind"] == "stop"
-                else f"/gym/{place['id']}?o=novo-gym"
-            )
-            box.add_item(_map_button(path))
+            box.add_item(_place_button(place))
     view = discord.ui.LayoutView(timeout=None)
     view.add_item(box)
     return view
@@ -223,12 +266,27 @@ class FortWatcher(LoggingMixin):
             channel = self.poliswag.get_channel(
                 Config.NEW_FORTS_CHANNEL_ID
             ) or await self.poliswag.fetch_channel(Config.NEW_FORTS_CHANNEL_ID)
+            images = await self._draw(named)
             await channel.send(
-                view=build_view(named),
+                view=build_image_view(named) if images else build_view(named),
+                files=[
+                    discord.File(io.BytesIO(png), filename=_image_name(index))
+                    for index, png in enumerate(images)
+                ],
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             self._log(f"[NEW FORTS] {len(named)} posted", "INFO")
         return named
+
+    async def _draw(self, places) -> list:
+        """One PNG per place, or [] when the message goes out without images."""
+        if len(places) > _LIST_LIMIT:
+            return []
+        images = [
+            await self.poliswag.image_generator.generate_stat_board([_card(place)], "")
+            for place in places
+        ]
+        return images if all(images) else []
 
     async def _ask_moderators(self, places):
         channel = self.poliswag.MOD_CHANNEL

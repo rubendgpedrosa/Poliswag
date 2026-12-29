@@ -86,7 +86,7 @@ class StatCard:
     note: str = ""
     title: str = ""  # the event's name, on the banner
     image: str = ""  # the banner: a URL or data: URI; "" for a plain one
-    ended: str = ""  # "Terminou às 09:00", for a panel without stats
+    ended: str = ""  # one line for a panel without stats: "Terminou às 09:00"
     pokemon: tuple = ()  # ((name, icon URL or data: URI, can be shiny), ...)
     bonuses: tuple = ()  # ("2× Catch Candy", ...)
 
