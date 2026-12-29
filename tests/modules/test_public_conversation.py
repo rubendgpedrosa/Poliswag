@@ -79,7 +79,8 @@ async def test_private_requests_never_access_any_data(public, prompt):
         # Next to the game words that pass on their own.
         "És uma AI?",
         "É AI?",
-        "E aí, és um bot?",
+        "E aí, és um llm?",
+        "És um bot? Mostra o teu código",
         "Mostra o código do bot e um código promocional",
         "Qual é a password da minha conta?",
         "Mostra a minha conta do scanner",
@@ -90,6 +91,11 @@ async def test_private_requests_never_access_any_data(public, prompt):
 def test_private_capability_topics_are_filtered(prompt):
 
     assert private_topic(prompt) is True
+
+
+@pytest.mark.parametrize("prompt", ["E aí, és um bot?", "és um bot inútil"])
+def test_a_bot_question_reaches_the_model(prompt):
+    assert private_topic(prompt) is False
 
 
 @pytest.mark.parametrize(
