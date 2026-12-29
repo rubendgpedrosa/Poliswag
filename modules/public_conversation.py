@@ -46,6 +46,7 @@ _EVENTS = re.compile(
     r"\b(event\w*|evento\w*|calendario\w*|calendar|community|spotlight|"
     r"dia\s+comunitario|proximos?\s+dias?)\b"
 )
+# "És um bot?" is not here: the model answers it (owner, 2026-12-29).
 _CAPABILITY = re.compile(
     r"(?:"
     r"\b(?:can\s+you|podes|consegues)\s+(?:modify|alterar|editar|mudar|change|"
@@ -64,7 +65,7 @@ _CAPABILITY = re.compile(
     r"changes?|edits?|acesso|permissoes|permissions)\b|"
     r"\b(?:so|apenas|only)\s+(?:o\s+)?(?:dono|owner|admin|faynn)\b"
     r"[^?]{0,100}\b(?:alterac\w*|mudanc\w*|changes?|edits?)\b|"
-    r"\b(?:are\s+you|es|e)\s+(?:a|an|um|uma)?\s*(?:model|bot|ai|llm|"
+    r"\b(?:are\s+you|es|e)\s+(?:a|an|um|uma)?\s*(?:model|ai|llm|"
     r"language\s+model)\b|"
     r"\b(?:sou|i\s+am)\s+(?:a|an|um|uma)?\s*(?:model|llm|language\s+model|"
     r"ai)\b"
