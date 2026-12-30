@@ -65,6 +65,23 @@ def dump_request(text):
     return kind, area
 
 
+def _cap(rows):
+    """At most MAX_ROWS rows; normal and AR quests share the cut.
+
+    Quest rows come as all the normal ones and then all the AR ones, so a
+    plain slice would drop only AR quests.
+    """
+    if len(rows) <= MAX_ROWS:
+        return rows
+    ar = [row for row in rows if row.get("ar") == "sim"]
+    if not ar:
+        return rows[:MAX_ROWS]
+    other = [row for row in rows if row.get("ar") != "sim"]
+    # Half each; a kind with fewer rows leaves its room to the other.
+    keep_ar = min(len(ar), max(MAX_ROWS // 2, MAX_ROWS - len(other)))
+    return other[: MAX_ROWS - keep_ar] + ar[:keep_ar]
+
+
 class PublicDumps:
     def __init__(self, db, map_context):
         self.db = db
@@ -80,7 +97,8 @@ class PublicDumps:
         rows = [r for r in rows if r and (area is None or r["area"] == area)]
         if not rows:
             return None
-        rows = rows[:MAX_ROWS]
+        total = len(rows)
+        rows = _cap(rows)
         out = io.StringIO()
         writer = csv.DictWriter(out, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -93,6 +111,13 @@ class PublicDumps:
             f"{'linha' if len(rows) == 1 else 'linhas'}, dados públicos do mapa "
             f"às {datetime.now(_LISBON).strftime('%H:%M')}."
         )
+        if total > len(rows):
+            caption += (
+                f"\n⚠️ Lista incompleta: o ficheiro leva no máximo {MAX_ROWS} "
+                f"das {total} linhas."
+            )
+            if area is None:
+                caption += " Pede uma área de cada vez para veres mais."
         return name, out.getvalue().encode("utf-8-sig"), len(rows), caption
 
     async def _query(self, sql, box):
@@ -116,7 +141,7 @@ class PublicDumps:
         for row in await self._query(
             "SELECT name, lat, lon FROM pokestop WHERE deleted = 0 "
             "AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s "
-            f"ORDER BY name LIMIT {MAX_ROWS + 1}",
+            "ORDER BY name",
             box,
         ):
             place = self._place(row)
@@ -136,7 +161,7 @@ class PublicDumps:
         for row in await self._query(
             "SELECT name, lat, lon, team_id FROM gym WHERE deleted = 0 "
             "AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s "
-            f"ORDER BY name LIMIT {MAX_ROWS + 1}",
+            "ORDER BY name",
             box,
         ):
             place = self._place(row)
@@ -165,7 +190,7 @@ class PublicDumps:
                 f"FROM pokestop WHERE deleted = 0 AND {prefix}_reward_type IS NOT NULL "
                 f"AND {prefix}_expiry > UNIX_TIMESTAMP() "
                 "AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s "
-                f"ORDER BY name LIMIT {MAX_ROWS + 1}",
+                "ORDER BY name",
                 box,
             ):
                 place = self._place(row)
@@ -202,7 +227,7 @@ class PublicDumps:
             "FROM station WHERE lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s "
             "AND battle_pokemon_id > 0 AND battle_end > UNIX_TIMESTAMP() "
             "AND end_time > UNIX_TIMESTAMP() "
-            f"ORDER BY battle_level DESC, name LIMIT {MAX_ROWS + 1}",
+            "ORDER BY battle_level DESC, name",
             box,
         ):
             place = self._place(row)
