@@ -2,6 +2,8 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 
+from unittest.mock import AsyncMock
+
 import pytest
 from aiohttp import web
 
@@ -520,3 +522,136 @@ async def test_refused_steer_returns_false():
     async with server(handler) as url:
         client = HermesClient(url, "test-key", 123)
         assert not await client.steer("run-1", "x")
+
+
+@pytest.mark.parametrize("status", [502, 503])
+async def test_poll_outlasts_a_server_outage(status, monkeypatch):
+    gets = []
+
+    async def handler(request):
+        if request.method == "POST":
+            return web.json_response({"run_id": "r"}, status=202)
+        gets.append(1)
+        if len(gets) < 6:
+            return web.Response(status=status)
+        return web.json_response({"status": "completed", "output": "ok"})
+
+    async with server(handler) as url:
+        client = HermesClient(url, "key", 123)
+        monkeypatch.setattr(client, "POLL_INTERVAL", 0)
+        assert await client.reply("x", message_id=1) == ("r", "ok")
+        gets.clear()
+        monkeypatch.setattr(client, "OUTAGE_TOLERANCE", 0)
+        with pytest.raises(HermesUnavailable):
+            await client.reply("x", message_id=2)
+    assert len(gets) == 1
+
+
+async def test_rejected_approval_still_delivers_the_output(monkeypatch):
+    posts = []
+
+    async def handler(request):
+        if request.path.endswith("/approval"):
+            posts.append(1)
+            return web.json_response({}, status=409)
+        if request.method == "POST":
+            return web.json_response({"run_id": "r"}, status=202)
+        if not posts:
+            return web.json_response(
+                {
+                    "status": "waiting_for_approval",
+                    "approval": {
+                        "event": "approval.request",
+                        "run_id": "r",
+                        "request_id": "q",
+                        "choices": ["once", "deny"],
+                    },
+                }
+            )
+        return web.json_response({"status": "cancelled", "output": "half"})
+
+    async with server(handler) as url:
+        client = HermesClient(url, "key", 123)
+        monkeypatch.setattr(client, "POLL_INTERVAL", 0)
+        _, answer = await client.reply("x", message_id=1)
+    assert answer.endswith("half")
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed", "interrupted"])
+async def test_run_ending_without_output_is_over(status):
+    async def handler(request):
+        if request.method == "POST":
+            return web.json_response({"run_id": "r"}, status=202)
+        return web.json_response({"status": status})
+
+    async with server(handler) as url:
+        _, answer = await HermesClient(url, "key", 123).reply("x", message_id=1)
+    assert answer.startswith("⚠️") and "sem resposta" in answer
+
+
+async def test_failed_record_write_does_not_abandon_the_run(tmp_path):
+    (tmp_path / "file").write_text("x")
+
+    async def handler(request):
+        if request.method == "POST":
+            return web.json_response({"run_id": "r"}, status=202)
+        return web.json_response({"status": "completed", "output": "ok"})
+
+    async with server(handler) as url:
+        client = HermesClient(url, "key", 123, runs_dir=str(tmp_path / "file"))
+        assert await client.reply("x", message_id=1, channel_id=2) == ("r", "ok")
+
+
+async def test_recovery_holds_the_conversation_and_runs_in_parallel(
+    tmp_path, monkeypatch
+):
+    release = asyncio.Event()
+    posts, delivered, closed = [], [], []
+
+    async def handler(request):
+        if request.method == "POST":
+            posts.append(1)
+            return web.json_response({"run_id": "new"}, status=202)
+        if request.path.endswith("/a-old") and not release.is_set():
+            return web.json_response({"status": "running"})
+        return web.json_response({"status": "completed", "output": request.path})
+
+    async def on_terminal(channel_id, text):
+        delivered.append(text)
+        return True
+
+    async def on_running(channel_id, run_id):
+        async def close(ok):
+            closed.append((run_id, ok))
+
+        return (lambda event: None), close
+
+    async with server(handler) as url:
+        client = HermesClient(url, "key", 123, runs_dir=str(tmp_path))
+        monkeypatch.setattr(client, "POLL_INTERVAL", 0.01)
+        client._persist("a-old", 1, 2)
+        client._persist("b-done", 1, 3)
+        recovery = asyncio.create_task(client.recover_pending(on_terminal, on_running))
+        await asyncio.sleep(0.05)
+        assert delivered == ["/v1/runs/b-done"]
+        assert client.active_run == "a-old" and client.waiting == 1
+        turn = asyncio.create_task(client.reply("x", message_id=4))
+        await asyncio.sleep(0.05)
+        assert posts == []
+        release.set()
+        await recovery
+        await turn
+    assert closed == [("a-old", True)] and posts == [1]
+
+
+async def test_too_old_record_is_reported(tmp_path):
+    dropped = []
+
+    async def on_dropped(channel_id):
+        dropped.append(channel_id)
+
+    client = HermesClient("http://unused", "key", 123, runs_dir=str(tmp_path))
+    client.MAX_RECORD_AGE = -1
+    client._persist("run-old", 777, 55)
+    await client.recover_pending(AsyncMock(), on_dropped=on_dropped)
+    assert dropped == [777] and client.list_pending() == []
