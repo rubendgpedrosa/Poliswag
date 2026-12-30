@@ -259,13 +259,16 @@ def save_overrides(records):
         live = Path(path)
         target = STATE_DIR / (live.parent.name + ".staged.json")
         content = {"services": overrides.get(path, {})}
-        # Validate the combined Compose model without printing secrets or starting anything.
-        with tempfile.NamedTemporaryFile(
-            mode="w", dir=STATE_DIR, suffix=".json"
-        ) as handle:
-            json.dump(content, handle)
-            handle.flush()
-            compose(live, "-f", handle.name, "config", "--quiet")
+        # Validate the combined Compose model without printing secrets or starting
+        # anything. An empty override changes nothing, so a broken stack that has
+        # no staged image does not stop the other stacks from being saved.
+        if content["services"]:
+            with tempfile.NamedTemporaryFile(
+                mode="w", dir=STATE_DIR, suffix=".json"
+            ) as handle:
+                json.dump(content, handle)
+                handle.flush()
+                compose(live, "-f", handle.name, "config", "--quiet")
         atomic_json(target, content)
     # Already mounted read-only in Poliswag; only the four session-related
     # services are eligible here. Recovery still explicitly selects its services.
@@ -332,7 +335,28 @@ def main():
     if args.check and args.notify:
         parser.error("--check cannot be combined with --notify")
     with contextlib.ExitStack() as resources:
-        return check_and_stage(args, resources)
+        try:
+            return check_and_stage(args, resources)
+        except Exception as error:
+            # Cron discards mail: without this DM the run fails unnoticed.
+            if not args.notify:
+                raise
+            reason = f"{type(error).__name__}: {error}"[:500]
+            log(f"ERROR run failed: {reason}")
+            try:
+                notify_owner(
+                    "A verificação de atualizações parou antes do fim.\n\n"
+                    f"• {reason}\n\n"
+                    "Consultar o registo: `/var/log/scanner-update.log`.",
+                    "⚠️ Falha na verificação de atualizações",
+                )
+            except Exception as failure:
+                log(f"Owner notification failed: {failure}")
+            return 1
+
+
+def notify_owner(message, title):
+    run(["/usr/bin/python3", "/root/Poliswag/scripts/dm_owner.py", message, title])
 
 
 def check_and_stage(args, resources):
@@ -355,7 +379,9 @@ def check_and_stage(args, resources):
         # Read again under the lock.
         if state_path.exists():
             state = json.loads(state_path.read_text())
-    records = state["services"]
+    # A service removed from SERVICES must not stay pending or staged for ever.
+    records = {k: v for k, v in state["services"].items() if k in SERVICES}
+    state["services"] = records
     configs = {}
     errors = []
     prunes = {}
@@ -532,17 +558,13 @@ def check_and_stage(args, resources):
             "Consultar o estado: `scanner-update --status`.",
         ]
         try:
-            run(
-                [
-                    "/usr/bin/python3",
-                    "/root/Poliswag/scripts/dm_owner.py",
-                    "\n".join(lines),
-                    (
-                        "⚠️ Falha na verificação de atualizações"
-                        if errors
-                        else "📦 Atualizações prontas a instalar"
-                    ),
-                ]
+            notify_owner(
+                "\n".join(lines),
+                (
+                    "⚠️ Falha na verificação de atualizações"
+                    if errors
+                    else "📦 Atualizações prontas a instalar"
+                ),
             )
             state["notified_signature"] = signature
             atomic_json(state_path, state)

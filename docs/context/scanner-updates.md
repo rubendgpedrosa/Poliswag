@@ -1,6 +1,6 @@
 # Scanner updates and account sessions
 
-`/usr/local/sbin/scanner-update` checks registry manifests and prepares image updates without restarting services. Source: `/root/Poliswag/scripts/scanner-update`. Nightly schedule: `/etc/cron.d/scanner-update`, 05:10 UTC, after the backup. Owner notices use the existing `dm_owner.py` embed helper; unchanged pending updates are not repeatedly announced.
+`/usr/local/sbin/scanner-update` checks registry manifests and prepares image updates without restarting services. Source: `/root/Poliswag/scripts/scanner-update`. Nightly schedule: `/etc/cron.d/scanner-update`, 05:10 UTC, after the backup. Owner notices use the existing `dm_owner.py` embed helper; unchanged pending updates are not repeatedly announced. With `--notify`, a run that stops early also sends a DM.
 
 | Services | Policy |
 | --- | --- |
