@@ -22,7 +22,10 @@ um vencedor que já tinha o prémio ou não apareceu; o público só vê o anún
 novo.
 """
 
+import asyncio
 import io
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -63,6 +66,18 @@ def _plural(count, one, many):
 class Giveaways(commands.Cog):
     def __init__(self, poliswag):
         self.poliswag = poliswag
+        # Um lock por sorteio: ler, decidir e escrever não se cruzam.
+        self._locks = {}
+        self._forbidden = set()
+
+    def _lock(self, message_id):
+        return self._locks.setdefault(int(message_id), asyncio.Lock())
+
+    async def _row(self, message_id):
+        rows = await self.poliswag.db.get_data_from_database(
+            giveaways.SELECT_SQL, params=(int(message_id),)
+        )
+        return rows[0] if rows else None
 
     def cog_check(self, ctx):
         return is_mod(ctx)
@@ -81,10 +96,11 @@ class Giveaways(commands.Cog):
         try:
             due = await db.get_data_from_database(giveaways.DUE_SQL)
             unsent = await db.get_data_from_database(giveaways.UNSENT_REVIEWS_SQL)
+            unannounced = await db.get_data_from_database(giveaways.UNANNOUNCED_SQL)
         except Exception as error:
             self._log(f"due query failed: {type(error).__name__}", "ERROR")
             return
-        for row in [*(due or []), *(unsent or [])]:
+        for row in [*(due or []), *(unsent or []), *(unannounced or [])]:
             try:
                 try:
                     message = await self._message(row)
@@ -93,8 +109,13 @@ class Giveaways(commands.Cog):
                     continue
                 if row["status"] == "open":
                     await self.start_review(row, message=message)
+                elif giveaways.announce_pending(row):
+                    await self._finish_announcement(row, message)
                 else:
-                    await self._post_review(row, *await self.entries(row, message))
+                    await self._resend_review(row, message)
+                self._forbidden.discard(row.get("message_id"))
+            except discord.Forbidden as error:
+                await self._no_access(row, error)
             except Exception as error:
                 self._log(
                     f"draw {row.get('message_id')} failed: "
@@ -102,9 +123,84 @@ class Giveaways(commands.Cog):
                     "ERROR",
                 )
 
+    async def _no_access(self, row, error):
+        """Falta de permissões não passa sozinha: log e aviso uma só vez. O
+        tick continua a tentar, em silêncio."""
+        if row.get("message_id") in self._forbidden:
+            return
+        self._forbidden.add(row.get("message_id"))
+        self._log(f"draw {row.get('message_id')} forbidden: {error}", "ERROR")
+        try:
+            channel = await self._mod_channel()
+            if channel is not None:
+                await channel.send(
+                    embed=status_embed(
+                        "⚠️ Sorteio parado",
+                        f"Não tenho permissões para tratar [este sorteio]"
+                        f"({giveaways.message_link(row)}). Corrige as permissões "
+                        "do canal; volto a tentar sozinho.",
+                    ),
+                    allowed_mentions=_NO_PINGS,
+                )
+        except discord.HTTPException as failure:
+            self._log(f"moderation not told: {failure}", "ERROR")
+
+    async def _resend_review(self, row, message):
+        async with self._lock(row["message_id"]):
+            row = await self._row(row["message_id"]) or row
+            if giveaways.in_review(row) and not row.get("review_message_id"):
+                await self._post_review(row, *await self.entries(row, message))
+
+    async def _finish_announcement(self, row, message):
+        """Um reinício cortou a publicação: guarda a resposta que já saiu ou,
+        se não saiu nenhuma, envia-a."""
+        async with self._lock(row["message_id"]):
+            row = await self._row(row["message_id"]) or row
+            if not giveaways.announce_pending(row):
+                return
+            current = giveaways.winner_ids(row)
+            total = int(row.get("participants") or 0)
+            reply = await self._find_reply(message, row, current, total)
+            if reply is None:
+                new = giveaways.entries(row["pending_ids"])
+                reply = await self._announce(message, row, current, new, total)
+            await self._replace_reply(message, row, reply)
+        self._log(f"{giveaways.message_link(row)}: announcement recovered")
+        channel = await self._mod_channel()
+        if channel is not None and row.get("review_message_id"):
+            await self._retire(channel, row["review_message_id"], "✅ Publicado.")
+
+    async def _find_reply(self, message, row, current, total):
+        """A resposta pública que já saiu nesta publicação, ou None. Se o
+        histórico não se deixar ler, falha: antes tarde do que em duplicado."""
+        expected = self._announcement_embed(message, row, current, total).description
+        old = int(row.get("announcement_reply_id") or 0)
+        since = discord.Object(id=int(row["review_message_id"]))
+        async for sent in message.channel.history(after=since, limit=None):
+            if (
+                sent.id != old
+                and sent.author.id == self.poliswag.user.id
+                and sent.reference is not None
+                and sent.reference.message_id == message.id
+                and any(e.description == expected for e in sent.embeds)
+            ):
+                return sent
+        return None
+
     async def _announcement_gone(self, row):
         """O anúncio foi apagado: cancela o sorteio e diz à moderação, uma vez."""
-        if row["status"] == "open":
+        title = "🚫 Sorteio cancelado"
+        text = (
+            f"O anúncio do sorteio {row['emoji']}, registado por "
+            f"<@{row['created_by']}>, foi apagado."
+        )
+        if giveaways.announce_pending(row):
+            sql, params = giveaways.DROP_ANNOUNCEMENT_SQL, (int(row["message_id"]),)
+            title = "⚠️ Vencedor por anunciar"
+            text += " O vencedor não chegou a ser anunciado: " + ", ".join(
+                map(giveaways.show, giveaways.winner_ids(row))
+            )
+        elif row["status"] == "open":
             sql, params = giveaways.CANCEL_SQL, (int(row["message_id"]),)
         else:
             sql, params = giveaways.STOP_SQL, (int(row["message_id"]), None)
@@ -114,11 +210,7 @@ class Giveaways(commands.Cog):
         channel = await self._mod_channel()
         if channel is not None:
             await channel.send(
-                embed=status_embed(
-                    "🚫 Sorteio cancelado",
-                    f"O anúncio do sorteio {row['emoji']}, registado por "
-                    f"<@{row['created_by']}>, foi apagado.",
-                ),
+                embed=status_embed(title, text),
                 allowed_mentions=_NO_PINGS,
             )
 
@@ -149,11 +241,9 @@ class Giveaways(commands.Cog):
 
     async def _trainers(self):
         """{discord_id: [trainer_name]} de quem associou a conta."""
-        try:
-            rows = await self.poliswag.db.get_data_from_database(giveaways.TRAINERS_SQL)
-        except Exception as error:
-            self._log(f"trainer names unavailable: {type(error).__name__}", "ERROR")
-            return {}
+        # Uma falha passa para quem chama: sem os nomes, a mesma pessoa entrava
+        # duas vezes. O tick volta a tentar.
+        rows = await self.poliswag.db.get_data_from_database(giveaways.TRAINERS_SQL)
         trainers = {}
         for row in rows or []:
             trainers.setdefault(int(row["discord_id"]), []).append(row["trainer_name"])
@@ -166,7 +256,12 @@ class Giveaways(commands.Cog):
         {discord_id: [nomes no Discord]}, para comparar com o Campfire."""
         message = message or await self._message(row)
         reaction = next(
-            (r for r in message.reactions if str(r.emoji) == row["emoji"]), None
+            (
+                r
+                for r in message.reactions
+                if giveaways.same_emoji(r.emoji, row["emoji"])
+            ),
+            None,
         )
         if reaction is None:
             return message, [], {}
@@ -218,6 +313,19 @@ class Giveaways(commands.Cog):
         )
         return message, pool, ids, names, duplicates
 
+    async def _twins(self, message, pool, names, taken):
+        """Entradas de `pool` que são alguém de `taken` (já ganhou ou foi
+        excluído) pela outra identidade, mesmo que tenha tirado a reação."""
+        trainers = await self._trainers()
+        guild = message.guild
+
+        def keys_of(user_id):
+            member = guild and guild.get_member(user_id)
+            known = _names_of(member) + names.get(user_id, [])
+            return {giveaways.name_key(n) for n in known + trainers.get(user_id, [])}
+
+        return giveaways.other_identities(pool, taken, keys_of)
+
     # --- review ----------------------------------------------------------
 
     async def start_review(self, row, reroll=False, replacing=None, message=None):
@@ -226,13 +334,28 @@ class Giveaways(commands.Cog):
         uma revisão (`reroll`, que mantém quem estava a ser substituído).
         Devolve quem saiu, [] sem ninguém, ou None se outro pedido já mudou a
         linha."""
-        message, pool, ids, duplicates = await self.entries(row, message)
+        async with self._lock(row["message_id"]):
+            fresh = await self._row(row["message_id"]) or row
+            state = (
+                "status",
+                "awaiting_review",
+                "review_message_id",
+                "pending_ids",
+                "winner_ids",
+            )
+            if any(fresh.get(k) != row.get(k) for k in state):
+                return None
+            return await self._start_review(fresh, reroll, replacing, message)
+
+    async def _start_review(self, row, reroll, replacing, message):
+        message, pool, ids, names, duplicates = await self.listing(row, message)
         winners = giveaways.winner_ids(row)
         if replacing is None:
             replacing = giveaways.entries(row.get("replacing_ids"))
         exclude = winners + giveaways.entries(row.get("excluded_ids"))
         count = len(replacing) or (1 if winners else int(row.get("winners") or 1))
         avoid = giveaways.entries(row.get("pending_ids")) if reroll else ()
+        exclude += await self._twins(message, pool, names, exclude)
         pending = giveaways.pick(pool, count, exclude=exclude, avoid=avoid)
         from_status, from_review = (
             ("drawn", 1 if giveaways.in_review(row) else 0)
@@ -358,6 +481,7 @@ class Giveaways(commands.Cog):
     def _review_view(row, guild):
         message_id = int(row["message_id"])
         pending = giveaways.entries(row.get("pending_ids"))
+        shown = giveaways.fingerprint(row.get("pending_ids"))
         view = discord.ui.View(timeout=None)
         for action, label, style in (
             ("publish", "Publicar", discord.ButtonStyle.success),
@@ -371,7 +495,7 @@ class Giveaways(commands.Cog):
                 discord.ui.Button(
                     label=label,
                     style=style,
-                    custom_id=f"{_PREFIX}:{action}:{message_id}",
+                    custom_id=f"{_PREFIX}:{action}:{message_id}:{shown}",
                     disabled=action == "publish" and not pending,
                 )
             )
@@ -379,7 +503,7 @@ class Giveaways(commands.Cog):
             view.add_item(
                 discord.ui.Select(
                     placeholder="Repetir sem…",
-                    custom_id=f"{_PREFIX}:exclude:{message_id}",
+                    custom_id=f"{_PREFIX}:exclude:{message_id}:{shown}",
                     options=[
                         discord.SelectOption(
                             label=_plain_name(entry, guild)[:100],
@@ -405,12 +529,15 @@ class Giveaways(commands.Cog):
     @commands.Cog.listener()
     async def on_interaction(self, interaction):
         parts = ((interaction.data or {}).get("custom_id") or "").split(":")
-        if len(parts) != 3 or parts[0] != _PREFIX or parts[1] not in _ACTIONS:
+        # Três partes: revisões enviadas antes da marca dos nomes.
+        if len(parts) not in (3, 4) or parts[0] != _PREFIX or parts[1] not in _ACTIONS:
             return
         action, message_id = parts[1], int(parts[2])
         await interaction.response.defer()
+        shown = parts[3] if len(parts) == 4 else None
         try:
-            await self._handle(interaction, action, message_id)
+            async with self._lock(message_id):
+                await self._handle(interaction, action, message_id, shown)
         except Exception as error:
             self._log(
                 f"button {action} on {message_id} failed: "
@@ -425,12 +552,9 @@ class Giveaways(commands.Cog):
     def _is_mod(self, user):
         return is_mod(SimpleNamespace(author=user, bot=self.poliswag))
 
-    async def _handle(self, interaction, action, message_id):
+    async def _handle(self, interaction, action, message_id, shown=None):
         db = self.poliswag.db
-        rows = await db.get_data_from_database(
-            giveaways.SELECT_SQL, params=(message_id,)
-        )
-        row = rows[0] if rows else None
+        row = await self._row(message_id)
         review_id = interaction.message.id
         if (
             row is None
@@ -464,6 +588,21 @@ class Giveaways(commands.Cog):
             return
         pending = giveaways.entries(row.get("pending_ids"))
         winners = giveaways.winner_ids(row)
+
+        if shown and shown != giveaways.fingerprint(row.get("pending_ids")):
+            # A mensagem ficou para trás (a edição falhou): nada se faz sobre
+            # nomes que o mod não viu.
+            message, pool, ids, duplicates = await self.entries(row, message)
+            await interaction.message.edit(
+                embed=self._review_embed(row, message, pool, ids, duplicates),
+                view=self._review_view(row, message.guild),
+            )
+            await self._whisper(
+                interaction,
+                "Esta mensagem estava desatualizada. Já a atualizei: confirma os "
+                "nomes e carrega outra vez.",
+            )
+            return
 
         if action == "publish":
             if not pending:
@@ -525,15 +664,18 @@ class Giveaways(commands.Cog):
                 await self._whisper(interaction, "Escolhe na lista quem sai.")
                 return
         staying = [p for p in pending if p not in leaving]
-        message, pool, ids, duplicates = await self.entries(row, message)
+        message, pool, ids, names, duplicates = await self.listing(row, message)
         excluded = giveaways.entries(row.get("excluded_ids"))
         if action == "exclude":
             excluded = excluded + [p for p in leaving if p not in excluded]
-        count = len(leaving) or (1 if winners else int(row.get("winners") or 1))
+        replacing = giveaways.entries(row.get("replacing_ids"))
+        wanted = (len(replacing) or 1) if winners else int(row.get("winners") or 1)
+        taken = winners + excluded + staying
+        taken += await self._twins(message, pool, names, taken)
         new = staying + giveaways.pick(
-            pool, count, exclude=winners + excluded + staying, avoid=leaving
+            pool, max(wanted - len(staying), 0), exclude=taken, avoid=leaving
         )
-        if action == "reroll" and pending and set(new) == set(pending):
+        if action == "reroll" and set(new) == set(pending):
             await self._whisper(interaction, "Não há mais ninguém para tirar.")
             return
         done = await db.execute_query_to_database(
@@ -571,10 +713,12 @@ class Giveaways(commands.Cog):
 
     async def _stop(self, interaction, row):
         user = interaction.user
-        await self.poliswag.db.execute_query_to_database(
+        if not await self.poliswag.db.execute_query_to_database(
             giveaways.STOP_SQL,
             params=(int(row["message_id"]), interaction.message.id),
-        )
+        ):
+            await self._whisper(interaction, "Esta revisão acabou de mudar.")
+            return
         self._log(f"{user} stopped {giveaways.message_link(row)}")
         note = (
             "volta ao vencedor já publicado"
@@ -592,23 +736,26 @@ class Giveaways(commands.Cog):
 
     async def _announce(self, message, row, current, new, total):
         """Responde ao anúncio com os vencedores atuais, pingando só os novos."""
-        mentions = ", ".join(giveaways.show(w) for w in current)
         pings = " ".join(f"<@{w}>" for w in new if isinstance(w, int))
+        return await message.reply(
+            content=f"🎉 {pings}" if pings else None,
+            embed=self._announcement_embed(message, row, current, total),
+            allowed_mentions=discord.AllowedMentions(
+                users=True, everyone=False, roles=False, replied_user=False
+            ),
+        )
+
+    @staticmethod
+    def _announcement_embed(message, row, current, total):
+        mentions = ", ".join(giveaways.show(w) for w in current)
         giver = int(row["created_by"]) if message.author.bot else message.author.id
-        embed = status_embed(
+        return status_embed(
             "🎉 Sorteio terminado!",
             f"Parabéns {mentions}! "
             f"{'Ganhaste' if len(current) == 1 else 'Ganharam'} o sorteio "
             f"({_plural(total, 'participante', 'participantes')}).\n"
             f"{'Vais' if len(current) == 1 else 'Vão'} receber o prémio de "
             f"<@{giver}>.",
-        )
-        return await message.reply(
-            content=f"🎉 {pings}" if pings else None,
-            embed=embed,
-            allowed_mentions=discord.AllowedMentions(
-                users=True, everyone=False, roles=False, replied_user=False
-            ),
         )
 
     async def _replace_reply(self, message, row, reply):
@@ -628,10 +775,14 @@ class Giveaways(commands.Cog):
 
     # --- commands --------------------------------------------------------
 
-    async def _target(self, ctx, text, wanted, latest=False, quiet=False):
+    async def _target(
+        self, ctx, text, wanted, latest=False, quiet=False, any_link=False
+    ):
         """A linha visada: link no texto, a mensagem a que se responde, ou o
         único sorteio ativo. `wanted(row)` diz que linhas servem; com
-        `latest`, entre várias fica a mais recente."""
+        `latest`, entre várias fica a mais recente. Um link que não é de um
+        sorteio não passa ao "único", salvo com `any_link` (o link das
+        capturas do Campfire)."""
         links = giveaways.parse_links(text)
         reference = getattr(ctx.message, "reference", None)
         candidates = [m for _, m in links]
@@ -653,7 +804,7 @@ class Giveaways(commands.Cog):
         rows = [
             r
             for r in await db.get_data_from_database(giveaways.RECENT_SQL) or []
-            if wanted(r)
+            if wanted(r) and (any_link or not links)
         ]
         if len(rows) == 1 or (rows and latest):
             return rows[0]
@@ -693,15 +844,27 @@ class Giveaways(commands.Cog):
                 )
             )
             return
-        known = await self.poliswag.db.get_data_from_database(
-            giveaways.SELECT_SQL, params=(message.id,)
-        )
-        if known and giveaways.winner_ids(known[0]):
+        async with self._lock(message.id):
+            await self._register(ctx, message, texto)
+
+    async def _register(self, ctx, message, texto):
+        known = await self._row(message.id)
+        if known and giveaways.winner_ids(known):
             # Registar outra vez apagaria o vencedor publicado.
             await ctx.send(
                 embed=status_embed(
                     "❌ Este sorteio já tem vencedor",
                     "Para tirar outro nome usa `!sorteio reroll`.",
+                )
+            )
+            return
+        if known and giveaways.in_review(known):
+            # Registar outra vez apagaria as exclusões e sorteava de novo.
+            await ctx.send(
+                embed=status_embed(
+                    "❌ Este sorteio já está em revisão",
+                    "Decide na mensagem da moderação (Publicar, Repetir, Repetir "
+                    "sem este) ou usa `!sorteio cancelar`.",
                 )
             )
             return
@@ -754,6 +917,12 @@ class Giveaways(commands.Cog):
                 f"[Anúncio]({message.jump_url}) · entra quem reagir com {emoji}.\n"
                 f"Sorteio: <t:{when}:F> (<t:{when}:R>) · "
                 f"{_plural(winners, 'vencedor', 'vencedores')}.\n"
+                + (
+                    "⚠️ Essa hora já passou: o sorteio é feito no próximo minuto. "
+                    "Se não for o que queres, usa `!sorteio cancelar`.\n"
+                    if draw_at <= datetime.now(timezone.utc).replace(tzinfo=None)
+                    else ""
+                )
                 + (
                     "Já reagi com o emoji, por isso entrar é um clique."
                     if reacted
@@ -814,10 +983,11 @@ class Giveaways(commands.Cog):
         )
         if row is None:
             return
-        _, pool, ids, names, duplicates = await self.listing(row)
-        excluded = set(
-            giveaways.winner_ids(row) + giveaways.entries(row.get("excluded_ids"))
+        message, pool, ids, names, duplicates = await self.listing(row)
+        excluded = giveaways.winner_ids(row) + giveaways.entries(
+            row.get("excluded_ids")
         )
+        excluded += await self._twins(message, pool, names, excluded)
         lines = []
         for number, entry in enumerate(pool, 1):
             label = (
@@ -881,6 +1051,14 @@ class Giveaways(commands.Cog):
         )
         if row is None:
             return
+        if giveaways.announce_pending(row):
+            await ctx.send(
+                embed=status_embed(
+                    "⏳ O vencedor ainda está por anunciar",
+                    "Tenta outra vez daqui a um minuto.",
+                )
+            )
+            return
         replacing = None
         if not giveaways.in_review(row):
             replacing = _who_to_replace(ctx, texto, giveaways.winner_ids(row))
@@ -926,15 +1104,27 @@ class Giveaways(commands.Cog):
         )
         if row is None:
             return
-        if row["status"] == "open":
-            await self.poliswag.db.execute_query_to_database(
-                giveaways.CANCEL_SQL, params=(int(row["message_id"]),)
+        async with self._lock(row["message_id"]):
+            row = await self._row(row["message_id"]) or row
+            done = 0
+            if row["status"] == "open":
+                done = await self.poliswag.db.execute_query_to_database(
+                    giveaways.CANCEL_SQL, params=(int(row["message_id"]),)
+                )
+            elif giveaways.in_review(row):
+                done = await self.poliswag.db.execute_query_to_database(
+                    giveaways.STOP_SQL,
+                    params=(int(row["message_id"]), row.get("review_message_id")),
+                )
+        if not done:
+            await ctx.send(
+                embed=status_embed(
+                    "ℹ️ O sorteio mudou entretanto",
+                    "Não cancelei nada. Vê o estado com `!sorteio`.",
+                )
             )
-        else:
-            await self.poliswag.db.execute_query_to_database(
-                giveaways.STOP_SQL,
-                params=(int(row["message_id"]), row.get("review_message_id")),
-            )
+            return
+        if row["status"] != "open":
             channel = await self._mod_channel()
             if channel is not None and row.get("review_message_id"):
                 await self._retire(
@@ -962,14 +1152,16 @@ class Giveaways(commands.Cog):
             texto,
             lambda r: r["status"] == "open" or giveaways.in_review(r),
             quiet=True,
+            any_link=True,
         )
         if texto.strip().lower().startswith("limpar"):
             if row is None:
                 await ctx.send(embed=status_embed("❌ Sorteio não encontrado", _USAGE))
                 return
-            await db.execute_query_to_database(
-                giveaways.CAMPFIRE_SQL, params=(None, int(row["message_id"]))
-            )
+            async with self._lock(row["message_id"]):
+                await db.execute_query_to_database(
+                    giveaways.CAMPFIRE_SQL, params=(None, int(row["message_id"]))
+                )
             await ctx.send(embed=status_embed("🧹 Nomes do Campfire retirados"))
             return
         images, problems = await self._images(ctx, texto, row)
@@ -1001,14 +1193,23 @@ class Giveaways(commands.Cog):
         ]
         lines += problems
         names = new
+        closed = False
         if row is not None:
-            before = giveaways.entries(row.get("campfire_names"))
-            names = giveaways.merge_names(before, new)
-            await db.execute_query_to_database(
-                giveaways.CAMPFIRE_SQL,
-                params=(giveaways.dump(names), int(row["message_id"])),
-            )
-            row = {**row, "campfire_names": giveaways.dump(names)}
+            # A leitura demora: outra leva, o sorteio ou um cancelamento podem
+            # ter mudado a linha entretanto.
+            async with self._lock(row["message_id"]):
+                row = await self._row(row["message_id"]) or row
+                if row["status"] == "open" or giveaways.in_review(row):
+                    before = giveaways.entries(row.get("campfire_names"))
+                    names = giveaways.merge_names(before, new)
+                    await db.execute_query_to_database(
+                        giveaways.CAMPFIRE_SQL,
+                        params=(giveaways.dump(names), int(row["message_id"])),
+                    )
+                    row = {**row, "campfire_names": giveaways.dump(names)}
+                else:
+                    row, closed = None, True
+        if row is not None:
             _, pool, ids, duplicates = await self.entries(row)
             lines.append(
                 f"[Sorteio]({giveaways.message_link(row)}): "
@@ -1026,6 +1227,11 @@ class Giveaways(commands.Cog):
             self._log(
                 f"{ctx.author} added {len(new)} campfire names to "
                 f"{giveaways.message_link(row)} ({len(names)} in all)"
+            )
+        elif closed:
+            lines.append(
+                "O sorteio foi publicado ou cancelado entretanto: estes nomes não "
+                "entraram."
             )
         else:
             lines.append(
@@ -1102,13 +1308,15 @@ def _who_to_replace(ctx, texto, winners):
     if not winners:
         return []
     mentioned = [u.id for u in getattr(ctx.message, "mentions", []) or []]
-    words = giveaways.name_key(giveaways._LINK.sub("", texto or ""))
+    words = giveaways._LINK.sub("", texto or "").casefold()
     named = []
     # O nome mais comprido primeiro, e sai do texto: "Mariana" não é também "Ana".
     for name in sorted((w for w in winners if isinstance(w, str)), key=len)[::-1]:
-        if giveaways.name_key(name) in words:
+        # O nome inteiro (com ou sem espaços), não um pedaço de outra palavra.
+        letters = r"\s*".join(map(re.escape, giveaways.name_key(name)))
+        words, found = re.subn(rf"(?<!\w){letters}(?!\w)", " ", words, count=1)
+        if found:
             named.append(name)
-            words = words.replace(giveaways.name_key(name), " ", 1)
     chosen = [w for w in winners if w in mentioned or w in named]
     if chosen:
         return chosen
