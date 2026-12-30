@@ -56,6 +56,12 @@ _lock = asyncio.Lock()
 # of the active ones: key -> ((ring, ...), ...).
 _rows: list[dict] = []
 _fences: dict[str, tuple] = {}
+# key -> (padded bounding box, polygons), kept as one value so a reader in a
+# worker thread never pairs a box with another refresh's fence.
+_shapes: dict[str, tuple] = {}
+# Degrees added around each box: far more than the float error of the ray
+# casting, so the box never changes an answer on an edge.
+_BOX_MARGIN = 1e-9
 _loaded_at: float | None = None
 _last_attempt: float | None = None
 # The poliswag database handle the registry is read through (see use()).
@@ -203,6 +209,27 @@ def contains(polygons, lat, lon) -> bool:
     return False
 
 
+def _set_fences(fences: dict[str, tuple]) -> None:
+    """Store the fences with the bounding box of each, for a cheap reject."""
+    global _fences, _shapes
+    shapes = {}
+    for key, polygons in fences.items():
+        # Holes lie inside the outline, so the outlines alone give the box.
+        points = [point for polygon in polygons for point in polygon[0]]
+        if not points:
+            continue
+        lats = [point[0] for point in points]
+        lons = [point[1] for point in points]
+        box = (
+            min(lats) - _BOX_MARGIN,
+            min(lons) - _BOX_MARGIN,
+            max(lats) + _BOX_MARGIN,
+            max(lons) + _BOX_MARGIN,
+        )
+        shapes[key] = (box, polygons)
+    _fences, _shapes = fences, shapes
+
+
 # ---------------------------------------------------------------------------
 # Registry snapshot
 
@@ -319,7 +346,13 @@ def area_for(lat, lon) -> str | None:
     for row in _rows:
         if not row["active"]:
             continue
-        if contains(_fences.get(row["area_key"]), lat, lon):
+        shape = _shapes.get(row["area_key"])
+        if shape is None:
+            continue
+        (lat_min, lon_min, lat_max, lon_max), polygons = shape
+        if lat < lat_min or lat > lat_max or lon < lon_min or lon > lon_max:
+            continue
+        if contains(polygons, lat, lon):
             return row["area_key"]
     return None
 
@@ -379,11 +412,11 @@ def bbox():
 
 def install(rows, fences) -> None:
     """Replace the in-memory snapshot (tests, or a caller with its own rows)."""
-    global _rows, _fences, _loaded_at, _last_attempt
+    global _rows, _loaded_at, _last_attempt
     _rows = [_normalize_row(row) for row in rows or ()]
-    _fences = {
-        str(key): normalize_geometry(value) for key, value in (fences or {}).items()
-    }
+    _set_fences(
+        {str(key): normalize_geometry(value) for key, value in (fences or {}).items()}
+    )
     _loaded_at = time.monotonic()
     _last_attempt = _loaded_at
 
@@ -404,10 +437,10 @@ def reset() -> None:
     Only tests call it; dropping the handle too keeps one test's fake
     database from leaking into the next.
     """
-    global _rows, _fences, _loaded_at, _last_attempt, _db
+    global _rows, _loaded_at, _last_attempt, _db
     _db = None
     _rows = []
-    _fences = {}
+    _set_fences({})
     _loaded_at = None
     _last_attempt = None
 
@@ -638,7 +671,7 @@ async def refresh(log=None) -> bool:
     Registry rows come from the database. Fences come from Dragonite, falling
     back to the last good on-disk copy (per area) when a request fails.
     """
-    global _rows, _fences, _loaded_at, _last_attempt
+    global _rows, _loaded_at, _last_attempt
 
     def _log(message, level="ERROR"):
         if log:
@@ -685,7 +718,9 @@ async def refresh(log=None) -> bool:
         if fetched:
             _write_cache(geometries, active)
         _rows = rows
-        _fences = {key: normalize_geometry(value) for key, value in geometries.items()}
+        _set_fences(
+            {key: normalize_geometry(value) for key, value in geometries.items()}
+        )
         _loaded_at = time.monotonic()
         return True
 

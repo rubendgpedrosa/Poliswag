@@ -458,7 +458,7 @@ def test_a_dragonite_name_matches_its_row_ignoring_case():
 
 
 # ---------------------------------------------------------------------------
-# One bad area
+# One bad area, and the bounding-box reject
 
 
 async def test_one_bad_area_does_not_hold_back_the_other_fences(monkeypatch, tmp_path):
@@ -487,3 +487,45 @@ async def test_one_bad_area_does_not_hold_back_the_other_fences(monkeypatch, tmp
     messages = [call.args[0] for call in log.call_args_list]
     assert any("'marinha' has no usable geofence" in m for m in messages)
     assert any("'moita' is not in /v2/areas/" in m for m in messages)
+
+
+def test_bounding_box_reject_gives_the_same_answer_on_the_boundaries():
+    fences = {
+        "leiria": TWO_FENCES["leiria"],
+        "marinha": geojson("Batalha"),
+        "moita": MOITA_FENCE,
+        # A slanted outline, so edges do not follow the box.
+        "slant": {"path": [[39.1, -9.3], [39.2000001, -9.1], [39.3, -9.2999999]]},
+    }
+    rows = [row(key, order) for order, key in enumerate(fences, start=1)]
+    scan_areas.install(rows, fences)
+    loaded = scan_areas.fences()
+
+    def plain(lat, lon):
+        return next(
+            (k for k in fences if scan_areas.contains(loaded[k], lat, lon)), None
+        )
+
+    points = []
+    for polygons in loaded.values():
+        for polygon in polygons:
+            for ring in polygon:
+                for (ay, ax), (by, bx) in zip(ring, ring[1:]):
+                    points += [(ay, ax), ((ay + by) / 2, (ax + bx) / 2)]
+        lat_min, lon_min, lat_max, lon_max = scan_areas.area_bbox(
+            next(k for k, v in loaded.items() if v is polygons)
+        )
+        for lat in (lat_min, (lat_min + lat_max) / 2, lat_max):
+            for lon in (lon_min, (lon_min + lon_max) / 2, lon_max):
+                points.append((lat, lon))
+    offsets = (0.0, 1e-13, -1e-13, 1e-9, -1e-9, 2e-9, -2e-9, 1e-6, -1e-6)
+    checked = 0
+    for lat, lon in points:
+        for dlat in offsets:
+            for dlon in offsets:
+                assert scan_areas.area_for(lat + dlat, lon + dlon) == plain(
+                    lat + dlat, lon + dlon
+                )
+                checked += 1
+    assert checked > 1000
+    assert scan_areas.area_for(float("nan"), -8.8) is None
