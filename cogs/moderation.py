@@ -147,7 +147,9 @@ class Moderation(commands.Cog):
         quest_channel = self.poliswag.QUEST_CHANNEL
         trap = self.poliswag.TRAP_CHANNEL
         if (
-            mod_channel is None
+            # A DM is private: it never goes to the moderation channel.
+            message.guild is None
+            or mod_channel is None
             or quest_channel is None
             or message.channel.id in [mod_channel.id, quest_channel.id]
             # Trap deletions get their own report from on_message.

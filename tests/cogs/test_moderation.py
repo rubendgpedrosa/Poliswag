@@ -150,6 +150,13 @@ class TestOnMessageDelete:
         await cog.on_message_delete(self._msg(2, 123))
         cog.poliswag.utility.send_embed_to_channel.assert_not_called()
 
+    async def test_a_deleted_dm_is_not_copied_to_moderation(self, cog):
+        msg = self._msg(5, 123)
+        msg.guild = None
+        msg.content = "1234 5678 9012"
+        await cog.on_message_delete(msg)
+        cog.poliswag.utility.send_embed_to_channel.assert_not_called()
+
     async def test_admin_deletion_skipped(self, cog):
         await cog.on_message_delete(self._msg(5, 999))
         cog.poliswag.utility.send_embed_to_channel.assert_not_called()
