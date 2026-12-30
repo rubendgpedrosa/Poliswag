@@ -7,6 +7,7 @@ from modules.cached_bool_setting import CachedBoolSetting
 from modules.config import Config
 from modules.embeds import status_embed
 from modules.logging_mixin import LoggingMixin
+from modules.owner_alert import log_delivery_failure, log_delivery_ok, outbox_for
 from modules.scanner_notice import incident_open, post_scanner_status
 from modules.state_store import StateFile, still_running
 
@@ -56,6 +57,8 @@ class DeviceManager(LoggingMixin):
         self._adb_silent = False
         self._wifi_dead_streak = 0
         self._wifi_heal_announced = False
+        self._wifi_episode = 0
+        self._wifi_unreachable_logged = False
         # The scanner card says "ainda em baixo" and waits for the link.
         self._wifi_card_open = False
         # The offline episode survives a restart, so the 15 minutes before
@@ -313,10 +316,22 @@ class DeviceManager(LoggingMixin):
 
         if device_alive:
             # Only if mods were told it was offline: close that thread.
-            if self._last_notification_time and self._offline_since is not None:
+            since = self._offline_since
+            told = self._last_notification_time or outbox_for(self.poliswag).pending(
+                f"device:offline:{since}:"
+            )
+            if told and since is not None:
+
+                def closed():
+                    if self._offline_since == since:
+                        self._offline_since = None
+                        self._last_notification_time = 0
+
                 if not await self._notify(
                     f"🟢 Telemóvel do scanner de volta online após "
-                    f"**{int((now - self._offline_since) // 60)} min** offline."
+                    f"**{int((now - since) // 60)} min** offline.",
+                    key=f"online:{since}",
+                    on_sent=closed,
                 ):
                     return False  # try again next pass
             self._offline_since = None
@@ -341,11 +356,19 @@ class DeviceManager(LoggingMixin):
             return False
 
         self._log("Device offline — no auto-reboot, alerting for manual action", "INFO")
+        since = self._offline_since
+
+        def told():
+            if self._offline_since == since:
+                self._last_notification_time = now
+
         if await self._notify(
             f"⚠️ Telemóvel do scanner offline há "
-            f"**{int(offline_duration // 60)} min** — precisa de intervenção manual."
+            f"**{int(offline_duration // 60)} min** — precisa de intervenção manual.",
+            key=f"offline:{since}:{self._last_notification_time}",
+            on_sent=told,
         ):
-            self._last_notification_time = now
+            told()
         return True
 
     async def wifi_link_ok(self) -> bool | None:
@@ -363,10 +386,14 @@ class DeviceManager(LoggingMixin):
         try:
             stdout, _, rc = await self.run("shell", command, timeout=15)
         except RuntimeError as e:
-            self._log(f"Wi-Fi link check failed: {e}")
+            # Once per unreachable spell; the offline alert covers the phone.
+            if not self._wifi_unreachable_logged:
+                self._wifi_unreachable_logged = True
+                self._log(f"Wi-Fi link check failed: {e}", "WARNING")
             return None
         if rc != 0:
             return None
+        self._wifi_unreachable_logged = False
         return stdout.strip().endswith("UP")
 
     async def _heal_wifi(self) -> bool:
@@ -401,10 +428,12 @@ class DeviceManager(LoggingMixin):
             return
         ok = await self.wifi_link_ok()
         if ok is None:
+            self._wifi_dead_streak = 0  # only checks in a row count
             return
         if ok:
             self._wifi_dead_streak = 0
             self._wifi_heal_announced = False
+            self._wifi_episode += 1
             if self._wifi_card_open:
                 self._wifi_card_open = False
                 if incident_open():  # "Mapa de volta" may have closed it
@@ -416,30 +445,61 @@ class DeviceManager(LoggingMixin):
         healed = await self._heal_wifi()
         self._wifi_dead_streak = 0
         if not self._wifi_heal_announced:
-            self._wifi_heal_announced = await self._announce_wifi_heal(healed)
-            self._wifi_card_open = self._wifi_heal_announced and not healed
+            if await self._announce_wifi_heal(healed):
+                self._wifi_heal_announced = True
+                self._wifi_card_open = not healed
+            elif outbox_for(self.poliswag).pending("device:wifi:"):
+                self._wifi_card_open = not healed
 
     async def _announce_wifi_heal(self, healed: bool) -> bool:
         state = "recuperado" if healed else "ainda em baixo"
+        episode = self._wifi_episode
+
+        def told():
+            if self._wifi_episode == episode:
+                self._wifi_heal_announced = True
+
         return await self._notify(
             "📶 Wi-Fi do telemóvel do scanner morto — reiniciei o rádio Wi-Fi; "
             f"link {state}.",
             up=healed,
+            key=f"wifi:{episode}:{healed}",
+            on_sent=told,
         )
 
-    async def _notify(self, message: str, *, up: bool | None = None) -> bool:
+    async def _notify(
+        self, message: str, *, key: str = "", up: bool | None = None, on_sent=None
+    ) -> bool:
         """Post `message` as an embed in the mod channel; True once it is there.
-        `up` True closes the scanner card's incident; None: a 🟢 message does."""
-        try:
-            channel = self.poliswag.MOD_CHANNEL
-            if channel:
+        `up` True closes the scanner card's incident; None: a 🟢 message does.
+        A slow send goes on in the background and calls `on_sent` when it lands.
+        """
+
+        async def send():
+            try:
+                channel = self.poliswag.MOD_CHANNEL
+                if not channel:
+                    return False
                 await post_scanner_status(
                     self.poliswag,
                     channel,
                     status_embed("Telemóvel do scanner", message),
                     up=message.startswith("🟢") if up is None else up,
                 )
-                return True
-        except Exception as e:
-            self._log(f"Failed to send device notification: {e}")
-        return False
+            except Exception as e:
+                log_delivery_failure(
+                    self.poliswag,
+                    "Scanner notice",
+                    "Failed to send device notification",
+                    e,
+                )
+                return False
+            log_delivery_ok(self.poliswag, "Scanner notice")
+            if on_sent:
+                on_sent()
+                self._remember()
+            return True
+
+        return bool(
+            await outbox_for(self.poliswag).deliver("card", f"device:{key or message}", send)
+        )

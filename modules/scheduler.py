@@ -13,12 +13,16 @@ steps still running) and the time the host watchdog's heartbeat carries.
 """
 
 import asyncio
+import socket
 import time
 import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from modules.utility import describe_error
+import aiohttp
+import discord
+
+from modules.utility import FailureStreak, describe_error
 
 # How long a loop waits for a step unless the step says otherwise: one pass.
 DEFAULT_BUDGET = 60
@@ -26,6 +30,15 @@ DEFAULT_BUDGET = 60
 # or take the loop's jitter. Without this slack a pass that lands at 299.9 s
 # would skip it, and the step would run every six minutes instead of five.
 DUE_SLACK = 5
+# Network failures of one step in a row before one ERROR; until then WARNING.
+NETWORK_ERROR_AFTER = 10
+_NETWORK_ERRORS = (
+    aiohttp.ClientError,
+    TimeoutError,
+    ConnectionError,
+    socket.gaierror,
+    discord.DiscordServerError,
+)
 
 
 @dataclass
@@ -60,6 +73,9 @@ class Step:
     _successes: int = field(default=0, repr=False)
     _seen: dict[str, int] = field(default_factory=dict, repr=False)
     blocked_by: str = ""
+    network_failures: FailureStreak = field(
+        default_factory=lambda: FailureStreak(NETWORK_ERROR_AFTER), repr=False
+    )
 
     @property
     def running(self) -> bool:
@@ -107,7 +123,12 @@ class StepRunner:
             if any(
                 reader.running
                 or (
-                    step._successes > reader._seen.get(step.name, 0)
+                    not any(
+                        by_name[other].last_error and not reader.after_failure
+                        for other in reader.depends_on
+                        if other != step.name
+                    )
+                    and step._successes > reader._seen.get(step.name, 0)
                     and not step.last_error
                 )
                 for reader in readers
@@ -153,11 +174,29 @@ class StepRunner:
         try:
             await step.run()
             step._successes += 1
+            streak = step.network_failures
+            if streak.count >= streak.threshold:
+                self._log(
+                    f"Scheduler step {step.name} works again after "
+                    f"{streak.count} network failures",
+                    "INFO",
+                )
+            streak.reset()
         except Exception as error:
             # One step's bug or bad day never stops the others, least of all
             # the workers step, which feeds the map's self-healing.
             step.failures += 1
             step.last_error = f"{type(error).__name__}: {error}"[:200]
+            if isinstance(error, _NETWORK_ERRORS):
+                # Heals by itself: no traceback, and one ERROR per outage.
+                lasting = step.network_failures.fail()
+                detail = f" ({NETWORK_ERROR_AFTER} in a row)" if lasting else ""
+                self._log(
+                    f"Scheduler step {step.name} failed: "
+                    f"{describe_error(error)}{detail}",
+                    "ERROR" if lasting else "WARNING",
+                )
+                return
             print("CRASH ---", error)
             traceback.print_exc()
             # The daily digest shows the first line only, and a timeout has an

@@ -12,9 +12,15 @@ from modules.config import Config
 from modules.embeds import status_embed
 from modules.http_client import fetch_data
 from modules.logging_mixin import LoggingMixin
-from modules.owner_alert import notify_owner
+from modules.owner_alert import (
+    log_delivery_failure,
+    log_delivery_ok,
+    notify_owner,
+    outbox_for,
+)
 from modules.scanner_notice import post_scanner_status
 from modules.state_store import StateFile, still_running
+from modules.utility import describe_error
 
 
 class StackRecovery(LoggingMixin):
@@ -48,6 +54,12 @@ class StackRecovery(LoggingMixin):
 
     # Seconds into an episode before each rung — ordered, one each.
     RECOVERY_LADDER = (300, 900)
+    # A Dragonite or rotom-ng silent this long is recreated on its own.
+    DEAD_AFTER = 900
+    # 0 workers in rotom-ng this long: Dragonite's "in use" count is stale.
+    STALE_USE_AFTER = 1800
+    # Extra waits for a recreated service to answer before the phone's apps.
+    SETTLE_CHECKS = 3
     # Lets rotom-ng come up before the phone's apps try to reach it.
     DEVICE_AFTER_CONTAINERS = 15
     # docker compose can take a while pulling/recreating; don't hang the loop.
@@ -81,6 +93,11 @@ class StackRecovery(LoggingMixin):
         self._wait_announced: bool = False
         self._session_wait_announced = False
         self._session_guard_deferred = False
+        # Since when each service gave no answer / rotom-ng had no worker.
+        self._silent_since: dict[str, float] = {}
+        self._no_workers_since: float | None = None
+        self._dead_services: list[str] = []
+        self._unreadable = False
         self._game_update_reason = ""
         self._game_update_announced = False
         self._game_update_owner_told = False
@@ -102,6 +119,8 @@ class StackRecovery(LoggingMixin):
                 saved.get("game_update_owner_told", self._game_update_announced)
             )
             self._game_update_reason = str(saved.get("game_update_reason") or "")
+            self._silent_since = dict(saved.get("silent_since") or {})
+            self._no_workers_since = saved.get("no_workers_since")
 
     def _remember(self) -> None:
         """Write the episode down (nothing while the map scans)."""
@@ -117,6 +136,8 @@ class StackRecovery(LoggingMixin):
                 "game_update_announced": self._game_update_announced,
                 "game_update_owner_told": self._game_update_owner_told,
                 "game_update_reason": self._game_update_reason,
+                "silent_since": self._silent_since,
+                "no_workers_since": self._no_workers_since,
                 "seen_at": time.time(),
             }
         )
@@ -138,6 +159,7 @@ class StackRecovery(LoggingMixin):
 
     async def _observe(self, all_red: bool | None, workers: int | None) -> bool:
         now = time.time()
+        self._track(now, all_red, workers)
         problem = await self._diagnose(all_red, workers)
 
         if problem is None:
@@ -148,6 +170,8 @@ class StackRecovery(LoggingMixin):
                 or self._wait_announced
                 or self._session_wait_announced
                 or self._game_update_announced
+                # A notice still on its way counts: the recovery follows it.
+                or outbox_for(self.poliswag).pending(f"stack:{self._red_since}:")
             ):
                 await self._announce_recovered(now - self._red_since)
             self._red_since = None
@@ -179,7 +203,8 @@ class StackRecovery(LoggingMixin):
         action = self.ACTIONS[problem][due - 1]
         if action is None:
             if problem in ("no_data", "unreachable") and not self._wait_announced:
-                self._wait_announced = await self._announce_waiting(problem, elapsed)
+                if await self._announce_waiting(problem, elapsed):
+                    self._wait_announced = True
             return False
 
         # Rungs whose time has passed are spent, so a late first action
@@ -197,6 +222,20 @@ class StackRecovery(LoggingMixin):
         self._recovery_attempts = due
         await self._announce(problem, elapsed, ok)
         return ok
+
+    def _track(self, now: float, all_red: bool | None, workers: int | None) -> None:
+        for service, silent in (
+            ("dragonite", all_red is None),
+            ("rotom-ng", workers is None),
+        ):
+            if silent:
+                self._silent_since.setdefault(service, now)
+            else:
+                self._silent_since.pop(service, None)
+        if workers != 0:
+            self._no_workers_since = None
+        elif self._no_workers_since is None:
+            self._no_workers_since = now
 
     async def _diagnose(self, all_red: bool | None, workers: int | None):
         """The current problem (see the class docstring), or None if scanning."""
@@ -220,8 +259,10 @@ class StackRecovery(LoggingMixin):
 
     async def _recover(self, action: str) -> bool:
         """'apps' restarts the phone's apps; 'full' recreates the containers
-        first. The phone runs even if the containers failed."""
+        first (only the dead one, when one stopped answering). The phone runs
+        even if the containers failed."""
         self._session_guard_deferred = False
+        self._dead_services = []
         if Config.IS_PRODUCTION and not await self._sessions_allow_reset(
             phone_only=action == "apps"
         ):
@@ -229,51 +270,123 @@ class StackRecovery(LoggingMixin):
             return False
         containers_ok = True
         if action == "full":
-            containers_ok = await self.recreate_services()
+            containers_ok = await self.recreate_services(self._dead_services or None)
             await asyncio.sleep(self.DEVICE_AFTER_CONTAINERS)
             # The restarted controller may already have logged accounts in
             # during those 15s. Do not then reset their phone apps as well.
-            if Config.IS_PRODUCTION and not await self._sessions_allow_reset():
+            if Config.IS_PRODUCTION and not await self._sessions_after_recreate():
                 return containers_ok
         device_ok = await self.poliswag.device_manager.restart_scanner_apps()
         return containers_ok and device_ok
 
-    async def _sessions_allow_reset(self, phone_only: bool = False) -> bool:
+    async def _sessions_after_recreate(self) -> bool:
+        """The second check, silent: wait (bounded) for the recreated services
+        to answer before deciding about the phone."""
+        for _ in range(self.SETTLE_CHECKS):
+            if await self._sessions_allow_reset(announce=False):
+                return True
+            if not self._unreadable:
+                return False
+            await asyncio.sleep(self.DEVICE_AFTER_CONTAINERS)
+        return await self._sessions_allow_reset(announce=False)
+
+    async def _sessions_allow_reset(
+        self, phone_only: bool = False, announce: bool = True
+    ) -> bool:
         """Fresh direct counts; an unavailable endpoint is never a zero.
 
         `phone_only` (the "apps" rung, which never touches Dragonite): with no
         Rotom worker in use there is no live session on the phone to protect,
         whatever Dragonite still counts as in use. On 2026-11-09 Dragonite
         held 87 accounts waiting for a worker that no longer existed, and the
-        guard deferred every phone action for five hours."""
+        guard deferred every phone action for five hours.
+
+        Two exceptions, both timed: a service silent for DEAD_AFTER may be
+        recreated alone if what the other one says is zero (self._dead_services),
+        and a count left over after STALE_USE_AFTER without any worker in
+        rotom-ng no longer blocks."""
+        self._unreadable = False
         try:
             accounts = await fetch_data("account_status", log_fn=self._log, timeout=5)
             devices = await fetch_data("device_status", log_fn=self._log, timeout=5)
             count = accounts.get("in_use") if isinstance(accounts, dict) else None
             rows = devices.get("devices") if isinstance(devices, dict) else None
-            if type(count) is not int or count < 0 or not isinstance(rows, list):
-                raise ValueError("account or device usage is unavailable")
-            worker_counts = [row.get("worker_in_use_count") for row in rows]
-            if any(type(n) is not int or n < 0 for n in worker_counts):
-                raise ValueError("Rotom worker usage is unavailable")
-            if sum(worker_counts) == 0 and (count == 0 or phone_only):
-                self._session_wait_announced = False
-                return True
+            if type(count) is not int or count < 0:
+                count = None
+            worker_counts = None
+            if isinstance(rows, list):
+                worker_counts = [row.get("worker_in_use_count") for row in rows]
+                if any(type(n) is not int or n < 0 for n in worker_counts):
+                    worker_counts = None
+            if count is None or worker_counts is None:
+                self._unreadable = True
+                dead = self._dead_for_long(accounts, devices)
+                # Only a silent service is excused; one that answers must say 0.
+                if (
+                    not phone_only
+                    and dead
+                    and ("dragonite" in dead or count == 0)
+                    and ("rotom-ng" in dead or worker_counts is not None)
+                    and (worker_counts is None or sum(worker_counts) == 0)
+                ):
+                    self._dead_services = dead
+                    return True
+                raise ValueError(
+                    "account or device usage is unavailable"
+                    if count is None
+                    else "Rotom worker usage is unavailable"
+                )
+            if sum(worker_counts) == 0:
+                if count == 0 or phone_only:
+                    return True
+                since = self._no_workers_since
+                if since is not None and time.time() - since >= self.STALE_USE_AFTER:
+                    self._log(
+                        f"Ignoring {count} account(s) in use: no worker in rotom-ng "
+                        f"for {int((time.time() - since) // 60)} min",
+                        "INFO",
+                    )
+                    return True
+            else:
+                self._no_workers_since = None
             reason = f"{count} account(s), {sum(worker_counts)} worker(s) still in use"
         except Exception as error:
+            self._unreadable = self._unreadable or not isinstance(error, ValueError)
             reason = str(error)
+        if not announce:
+            return False
         self._log(
             f"Scanner reset deferred to preserve account sessions: {reason}", "INFO"
         )
         if not self._session_wait_announced:
-            self._session_wait_announced = await self._notify(
+            episode = self._red_since
+
+            def told():
+                if self._red_since == episode:
+                    self._session_wait_announced = True
+
+            if await self._notify(
                 "🟠 Reinício do scanner adiado",
                 "Ainda há contas em utilização ou não consegui confirmar que "
                 "todas as sessões terminaram. O reinício fica adiado para evitar "
                 "novas autenticações. Vou voltar a verificar.",
                 discord.Color.orange(),
-            )
+                key="deferred",
+                on_sent=told,
+            ):
+                told()
         return False
+
+    def _dead_for_long(self, accounts, devices) -> list[str]:
+        """The services that gave no answer now nor for DEAD_AFTER before."""
+        now = time.time()
+        return [
+            service
+            for service, answer in (("dragonite", accounts), ("rotom-ng", devices))
+            if answer is None
+            and now - self._silent_since.get(service, now) >= self.DEAD_AFTER
+            and service in Config.RECREATE_SERVICES.split()
+        ]
 
     async def _announce(self, problem: str, elapsed: float, ok: bool) -> None:
         title = f"🔴 Mapa em baixo há {int(elapsed // 60)} min"
@@ -296,6 +409,7 @@ class StackRecovery(LoggingMixin):
             title,
             cause + description,
             discord.Color.orange() if ok else discord.Color.red(),
+            key=f"rung{attempt}",
         )
 
     async def _announce_game_update(self) -> None:
@@ -308,24 +422,51 @@ class StackRecovery(LoggingMixin):
             "não resolve: é preciso publicar uma release do PoliSnatch para esta "
             "versão, ou repor a versão anterior no telemóvel."
         )
-        if not self._game_update_announced:
-            self._game_update_announced = await self._notify(
-                "🔴 Mapa em baixo: o jogo foi atualizado", text, discord.Color.red()
-            )
+        episode = self._red_since
+
+        def mods_told():
+            if self._red_since == episode:
+                self._game_update_announced = True
+
+        if not self._game_update_announced and await self._notify(
+            "🔴 Mapa em baixo: o jogo foi atualizado",
+            text,
+            discord.Color.red(),
+            key="game",
+            on_sent=mods_told,
+        ):
+            mods_told()
         if self._game_update_owner_told:
             return
-        try:
-            self._game_update_owner_told = await notify_owner(
-                self.poliswag,
-                text,
-                title="🔴 Scanner: jogo atualizado",
-                tag="game-update",
-            )
-        except Exception as error:
-            self._log(f"Owner game-update alert failed: {type(error).__name__}")
+
+        async def send():
+            try:
+                sent = await notify_owner(
+                    self.poliswag,
+                    text,
+                    title="🔴 Scanner: jogo atualizado",
+                    tag="game-update",
+                )
+            except Exception as error:
+                self._log(f"Owner game-update alert failed: {describe_error(error)}")
+                return False
+            if sent and self._red_since == episode:
+                self._game_update_owner_told = True
+                self._remember()
+            return sent
+
+        await outbox_for(self.poliswag).deliver(
+            "owner", f"stack:{episode}:owner-game", send
+        )
 
     async def _announce_waiting(self, problem: str, elapsed: float) -> bool:
         minutes = int(elapsed // 60)
+        episode = self._red_since
+
+        def told():
+            if self._red_since == episode:
+                self._wait_announced = True
+
         if problem == "no_data":
             return await self._notify(
                 f"🟠 Mapa sem dados há {minutes} min",
@@ -333,12 +474,16 @@ class StackRecovery(LoggingMixin):
                 "(contas ou servidores do jogo). Reiniciar não resolve; "
                 "fico à espera.",
                 discord.Color.orange(),
+                key="wait",
+                on_sent=told,
             )
         return await self._notify(
             f"🔴 Mapa em baixo há {minutes} min",
             "Não consigo chegar ao telemóvel (desligado ou sem rede). "
             "É preciso intervir manualmente.",
             discord.Color.red(),
+            key="wait",
+            on_sent=told,
         )
 
     async def _announce_recovered(self, red_duration: float) -> None:
@@ -346,11 +491,13 @@ class StackRecovery(LoggingMixin):
             "🟢 Mapa de volta",
             f"Voltou ao normal após **{int(red_duration // 60)} min** em baixo.",
             discord.Color.green(),
+            key="recovered",
         )
 
-    async def recreate_services(self) -> bool:
-        """Run docker compose up -d --force-recreate on the scanner services."""
-        services = Config.RECREATE_SERVICES.split()
+    async def recreate_services(self, only: list[str] | None = None) -> bool:
+        """Run docker compose up -d --force-recreate on the scanner services
+        (`only`: just these)."""
+        services = only or Config.RECREATE_SERVICES.split()
         cmd = [
             "docker-compose",
             "-f",
@@ -425,20 +572,47 @@ class StackRecovery(LoggingMixin):
             if proc.returncode != 0:
                 self._log(f"Recreate failed (rc={proc.returncode}): {output[-500:]}")
                 return False
-            self._log(f"Recreated services: {Config.RECREATE_SERVICES}", "INFO")
+            self._log(f"Recreated services: {' '.join(services)}", "INFO")
             return True
         except Exception as e:
             self._log(f"Error recreating services: {e}")
             return False
 
-    async def _notify(self, title: str, description: str, color: discord.Color) -> bool:
-        """True once the mod channel has the notice."""
-        try:
-            channel = self.poliswag.MOD_CHANNEL
-            if channel:
+    async def _notify(
+        self,
+        title: str,
+        description: str,
+        color: discord.Color,
+        *,
+        key: str | None = None,
+        on_sent=None,
+    ) -> bool:
+        """True once the mod channel has the notice. A slow send goes on in
+        the background (see Outbox) and calls `on_sent` when it lands."""
+
+        async def send():
+            try:
+                channel = self.poliswag.MOD_CHANNEL
+                if not channel:
+                    return False
                 embed = status_embed(title, description, color=color)
                 await post_scanner_status(self.poliswag, channel, embed)
-                return True
-        except Exception as e:
-            self._log(f"Failed to send stack recovery notification: {e}")
-        return False
+            except Exception as e:
+                log_delivery_failure(
+                    self.poliswag,
+                    "Scanner notice",
+                    f'Failed to send stack recovery notification "{title}"',
+                    e,
+                )
+                return False
+            log_delivery_ok(self.poliswag, "Scanner notice")
+            if on_sent:
+                on_sent()
+                self._remember()
+            return True
+
+        return bool(
+            await outbox_for(self.poliswag).deliver(
+                "card", f"stack:{self._red_since}:{key or title}", send
+            )
+        )
