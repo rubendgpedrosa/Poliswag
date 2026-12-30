@@ -8,7 +8,8 @@ Campfire ficam em `campfire_names`, lidos das capturas.
 
 Estados: `open` espera pela hora; `drawn` com `awaiting_review = 1` espera
 que um mod decida na mensagem de revisão (`pending_ids` = quem saiu);
-`drawn` com `awaiting_review = 0` está publicado (`winner_ids`); `cancelled`.
+`drawn` com `awaiting_review = 0` está publicado (`winner_ids`; `pending_ids`
+só fica enquanto a resposta pública não estiver guardada); `cancelled`.
 Cada UPDATE só vale no estado esperado (e na mensagem de revisão atual), por
 isso dois cliques ou dois ticks nunca publicam duas vezes.
 
@@ -16,6 +17,7 @@ Uma entrada é um int (utilizador do Discord) ou um str (treinador do
 Campfire que não corresponde a ninguém que reagiu).
 """
 
+import hashlib
 import json
 import re
 import secrets
@@ -48,10 +50,14 @@ DUE_SQL = (
     "SELECT * FROM giveaway WHERE status = 'open' AND draw_at <= UTC_TIMESTAMP() "
     "ORDER BY draw_at"
 )
-# Abertos ou já sorteados (em revisão ou publicados), o mais recente primeiro.
+# Todos os abertos e em revisão, mais os 5 publicados mais recentes (um limite
+# comum escondia um sorteio aberto antigo), o mais recente primeiro.
 RECENT_SQL = (
-    "SELECT * FROM giveaway WHERE status IN ('open', 'drawn') "
-    "ORDER BY COALESCE(drawn_at, created_at) DESC LIMIT 5"
+    "SELECT * FROM giveaway g WHERE status = 'open' OR (status = 'drawn' AND "
+    "(awaiting_review = 1 OR (SELECT COUNT(*) FROM giveaway n "
+    "WHERE n.status = 'drawn' AND n.awaiting_review = 0 "
+    "AND COALESCE(n.drawn_at, n.created_at) > COALESCE(g.drawn_at, g.created_at)"
+    ") < 5)) ORDER BY COALESCE(drawn_at, created_at) DESC"
 )
 # Abre uma revisão: de `open` (o sorteio), de publicado (`!sorteio reroll`) ou
 # de uma revisão (nova mensagem). Guardado pelo estado de onde parte.
@@ -81,7 +87,7 @@ REROLL_SQL = (
 )
 PUBLISH_SQL = (
     "UPDATE giveaway SET awaiting_review = 0, winner_ids = %s, excluded_ids = %s, "
-    "pending_ids = NULL, replacing_ids = NULL "
+    "replacing_ids = NULL "
     "WHERE message_id = %s AND awaiting_review = 1 AND review_message_id = %s "
     "AND pending_ids <=> %s"
 )
@@ -103,7 +109,21 @@ CANCEL_SQL = (
     "UPDATE giveaway SET status = 'cancelled' WHERE message_id = %s "
     "AND status = 'open'"
 )
-REPLY_SQL = "UPDATE giveaway SET announcement_reply_id = %s WHERE message_id = %s"
+# Num publicado, `pending_ids` diz que a resposta pública ainda não ficou
+# guardada: PUBLISH_SQL deixa-o, REPLY_SQL limpa-o e, depois de um reinício, o
+# tick acaba o anúncio.
+UNANNOUNCED_SQL = (
+    "SELECT * FROM giveaway WHERE status = 'drawn' AND awaiting_review = 0 "
+    "AND pending_ids IS NOT NULL ORDER BY drawn_at"
+)
+REPLY_SQL = (
+    "UPDATE giveaway SET announcement_reply_id = %s, "
+    "pending_ids = IF(awaiting_review = 0, NULL, pending_ids) WHERE message_id = %s"
+)
+DROP_ANNOUNCEMENT_SQL = (
+    "UPDATE giveaway SET pending_ids = NULL WHERE message_id = %s "
+    "AND awaiting_review = 0 AND pending_ids IS NOT NULL"
+)
 CAMPFIRE_SQL = "UPDATE giveaway SET campfire_names = %s WHERE message_id = %s"
 # Treinadores associados a uma conta do Discord (`!shiny <código>`), para que
 # quem reagiu e também esteve no Campfire conte uma só vez.
@@ -181,6 +201,20 @@ def in_review(row):
     return row.get("status") == "drawn" and bool(row.get("awaiting_review"))
 
 
+def announce_pending(row):
+    """Publicado, mas sem a resposta pública confirmada."""
+    return (
+        row.get("status") == "drawn"
+        and not row.get("awaiting_review")
+        and bool(row.get("pending_ids"))
+    )
+
+
+def fingerprint(pending_ids):
+    """Marca curta dos nomes que uma revisão mostra, para o `custom_id`."""
+    return hashlib.sha256(str(pending_ids or "").encode()).hexdigest()[:8]
+
+
 def name_key(name):
     """Como dois nomes de treinador se comparam: sem maiúsculas nem espaços."""
     return re.sub(r"\s+", "", str(name or "")).casefold()
@@ -223,6 +257,23 @@ def pool(reactors, campfire, aliases=None, blocked_names=()):
             continue
         result.append(name)
     return result, duplicates
+
+
+def other_identities(candidates, taken, keys_of):
+    """Quem, em `candidates`, é alguém de `taken` pela outra identidade: o nome
+    do Campfire de uma conta do Discord, ou a conta de um nome do Campfire.
+    `keys_of(id)` dá as name_keys dessa conta."""
+    names = {name_key(t) for t in taken if isinstance(t, str)}
+    accounts = set()
+    for entry in taken:
+        if isinstance(entry, int):
+            accounts |= keys_of(entry)
+    return [
+        c
+        for c in candidates
+        if (isinstance(c, str) and name_key(c) in accounts)
+        or (isinstance(c, int) and names & keys_of(c))
+    ]
 
 
 def pick(candidates, count, exclude=(), avoid=()):

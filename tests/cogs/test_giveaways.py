@@ -1,6 +1,9 @@
 """Tests for modules.giveaways and cogs.giveaways."""
 
+import asyncio
 import json
+import re
+import sqlite3
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -245,7 +248,8 @@ async def test_draw_only_posts_a_review_in_moderation():
     message.reply.assert_not_awaited()
     sent = mod_channel.send.call_args.kwargs
     ids = [item.custom_id for item in sent["view"].children]
-    assert ids == [f"sorteio:{a}:{GIVEAWAY}" for a in cog_module._ACTIONS]
+    shown = giveaways.fingerprint("[7]")
+    assert ids == [f"sorteio:{a}:{GIVEAWAY}:{shown}" for a in cog_module._ACTIONS]
     assert sent["view"].timeout is None
     assert "<@7>" in sent["embed"].description
     assert _calls(bot, giveaways.REVIEW_MESSAGE_SQL) == [(REVIEW, GIVEAWAY)]
@@ -360,7 +364,8 @@ async def test_with_several_names_only_the_chosen_one_leaves():
     row = _review_row(pending_ids='[7, "Nuno", 9]', winners=3)
     view = Giveaways._review_view(row, _cog([])[2].guild)
     (select,) = [c for c in view.children if isinstance(c, discord.ui.Select)]
-    assert select.custom_id == f"sorteio:exclude:{GIVEAWAY}"
+    shown = giveaways.fingerprint(row["pending_ids"])
+    assert select.custom_id == f"sorteio:exclude:{GIVEAWAY}:{shown}"
     assert [(o.label, o.value) for o in select.options] == [
         ("Nome 7", "7"),
         ("Nuno", "Nuno"),
@@ -790,10 +795,291 @@ async def test_captures_come_from_the_command_the_reply_and_the_links():
     assert await cog._images(_command(), LINK, _row()) == ([], [])
 
 
+# --- the real SQL (on sqlite) -------------------------------------------------
+
+_COLUMNS = list(_row()) + [
+    "drawn_at",
+    "announcement_reply_id",
+    "replacing_ids",
+    "created_at",
+]
+
+
+class _Db:
+    """The cog's SQL on sqlite, counting changed rows as MariaDB does."""
+
+    def __init__(self, *rows):
+        self.c = sqlite3.connect(":memory:")
+        self.c.row_factory = sqlite3.Row
+        self.c.create_function("UTC_TIMESTAMP", 0, lambda: "2026-12-30 00:00:00")
+        columns = ", ".join(
+            c + (" PRIMARY KEY" if c == "message_id" else "") for c in _COLUMNS
+        )
+        self.c.execute(f"CREATE TABLE giveaway ({columns})")
+        for row in rows:
+            keys = [k for k in row if k in _COLUMNS]
+            self.c.execute(
+                f"INSERT INTO giveaway ({','.join(keys)}) "
+                f"VALUES ({','.join('?' * len(keys))})",
+                [self._value(row[k]) for k in keys],
+            )
+
+    @staticmethod
+    def _value(value):
+        return str(value) if isinstance(value, datetime) else value
+
+    @staticmethod
+    def _sql(query):
+        query = query.replace("%s", "?").replace("<=>", "IS").replace("IF(", "iif(")
+        query = query.replace("UTC_TIMESTAMP() - INTERVAL 1 MINUTE", "UTC_TIMESTAMP()")
+        query = query.replace(
+            "ON DUPLICATE KEY UPDATE", "ON CONFLICT(message_id) DO UPDATE SET"
+        )
+        return re.sub(r"= VALUES\((\w+)\)", r"= excluded.\1", query)
+
+    def _rows(self, query="SELECT * FROM giveaway ORDER BY message_id", params=()):
+        rows = [dict(r) for r in self.c.execute(query, params)]
+        for row in rows:
+            if isinstance(row.get("draw_at"), str):
+                row["draw_at"] = datetime.fromisoformat(row["draw_at"])
+        return rows
+
+    def row(self):
+        return self._rows()[0]
+
+    async def get(self, query, params=None, retries=3):
+        if query == giveaways.TRAINERS_SQL:
+            return []
+        return self._rows(self._sql(query), params or ())
+
+    async def run(self, query, params=None, retries=3):
+        before = self._rows()
+        self.c.execute(self._sql(query), [self._value(p) for p in params or ()])
+        return sum(1 for row in self._rows() if row not in before)
+
+
+def _db_cog(users, *rows, **kwargs):
+    cog, bot, message, mod_channel = _cog(users, **kwargs)
+    db = _Db(*rows)
+    bot.db.get_data_from_database = AsyncMock(side_effect=db.get)
+    bot.db.execute_query_to_database = AsyncMock(side_effect=db.run)
+    bot.user.id = 1000
+    message.id = GIVEAWAY
+    message.content = ANNOUNCEMENT
+    message.add_reaction = AsyncMock()
+    message.channel.history = MagicMock(side_effect=lambda **kw: _Users([]))
+    mod_channel.fetch_message = AsyncMock(
+        return_value=MagicMock(embeds=[], edit=AsyncMock())
+    )
+    return cog, bot, message, mod_channel, db
+
+
+def _whispers(interaction):
+    return [c.args[0] for c in interaction.followup.send.call_args_list]
+
+
+async def test_registering_again_a_review_keeps_it_and_its_exclusions():
+    row = _review_row(pending_ids="[8]", excluded_ids="[7]")
+    cog, _, _, _, db = _db_cog([_user(7), _user(8)], row)
+    ctx = _command()
+    await cog.sorteio.callback(cog, ctx, texto=LINK)
+    assert "já está em revisão" in _said(ctx)
+    kept = db.row()
+    assert (kept["status"], kept["pending_ids"], kept["excluded_ids"]) == (
+        "drawn",
+        "[8]",
+        "[7]",
+    )
+
+
+async def test_nothing_is_published_from_a_message_that_is_behind():
+    cog, _, message, _, db = _db_cog([_user(7), _user(8)], _review_row())
+    old = _interaction(MOD, "reroll")
+    old.data["custom_id"] += ":" + giveaways.fingerprint("[7]")
+    old.message.edit.side_effect = discord.HTTPException(MagicMock(status=503), "x")
+    await cog.on_interaction(old)
+    assert db.row()["pending_ids"] == "[8]"  # written, but never shown
+    click = _interaction(AUTHOR, "publish")
+    click.data["custom_id"] += ":" + giveaways.fingerprint("[7]")
+    await cog.on_interaction(click)
+    message.reply.assert_not_awaited()
+    assert "desatualizada" in _whispers(click)[0]
+    view = click.message.edit.call_args.kwargs["view"]
+    click.data["custom_id"] = view.children[0].custom_id
+    await cog.on_interaction(click)
+    assert message.reply.call_args.kwargs["content"] == "🎉 <@8>"
+
+
+async def _interrupted_publication():
+    cog, bot, message, _, db = _db_cog([_user(7)], _review_row())
+    message.reply.side_effect = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await cog.on_interaction(_interaction(AUTHOR, "publish"))
+    message.reply.side_effect = None
+    message.reply.reset_mock()
+    return cog, bot, message, db
+
+
+async def test_a_publication_cut_by_a_restart_is_announced_once():
+    cog, _, message, db = await _interrupted_publication()
+    await cog.draw_due.coro(cog)
+    await cog.draw_due.coro(cog)
+    message.reply.assert_awaited_once()
+    assert message.reply.call_args.kwargs["content"] == "🎉 <@7>"
+    assert db.row()["announcement_reply_id"] == 888
+    assert db.row()["pending_ids"] is None
+
+
+async def test_a_reply_that_already_went_out_is_not_posted_again():
+    cog, bot, message, db = await _interrupted_publication()
+    embed = cog._announcement_embed(message, db.row(), [7], 2)
+    sent = MagicMock(id=999, embeds=[embed])
+    sent.author.id = bot.user.id
+    sent.reference.message_id = GIVEAWAY
+    message.channel.history.side_effect = lambda **kw: _Users([sent])
+    await cog.draw_due.coro(cog)
+    message.reply.assert_not_awaited()
+    assert db.row()["announcement_reply_id"] == 999
+
+
+async def test_an_unreadable_history_posts_nothing():
+    cog, _, message, db = await _interrupted_publication()
+    message.channel.history.side_effect = discord.Forbidden(MagicMock(status=403), "x")
+    await cog.draw_due.coro(cog)
+    message.reply.assert_not_awaited()
+    assert db.row()["pending_ids"] == "[7]"
+
+
+async def test_a_second_publish_click_waits_for_the_first():
+    cog, _, message, _, db = _db_cog([_user(7)], _review_row())
+    gate = asyncio.Event()
+
+    async def reply(**kwargs):
+        await gate.wait()
+        raise discord.HTTPException(MagicMock(status=503), "down")
+
+    message.reply.side_effect = reply
+    second = _interaction(AUTHOR, "publish")
+    clicks = [
+        asyncio.create_task(cog.on_interaction(c))
+        for c in (_interaction(AUTHOR, "publish"), second)
+    ]
+    await asyncio.sleep(0.05)
+    second.message.edit.assert_not_awaited()  # the buttons stay
+    message.reply.side_effect = [SimpleNamespace(id=888)]
+    gate.set()
+    await asyncio.gather(*clicks)
+    assert db.row()["announcement_reply_id"] == 888
+
+
+async def test_two_campfire_batches_at_once_are_both_kept(monkeypatch):
+    cog, _, _, _, db = _db_cog([], _row())
+    gate, waiting = asyncio.Event(), []
+
+    async def read(images):
+        waiting.append(1)
+        name = ["Ana", "Rui"][len(waiting) - 1]
+        await gate.wait()
+        return [name]
+
+    monkeypatch.setattr(cog_module.campfire, "read_names", read)
+    runs = [
+        asyncio.create_task(
+            cog.campfire_names.callback(cog, _command([_capture()]), texto=LINK)
+        )
+        for _ in range(2)
+    ]
+    while len(waiting) < 2:
+        await asyncio.sleep(0.01)
+    gate.set()
+    await asyncio.gather(*runs)
+    assert sorted(json.loads(db.row()["campfire_names"])) == ["Ana", "Rui"]
+
+
+async def test_campfire_names_read_after_a_cancel_are_not_written(monkeypatch):
+    cog, _, _, _, db = _db_cog([], _row())
+
+    async def read(images):
+        db.c.execute("UPDATE giveaway SET status = 'cancelled'")
+        return ["Ana"]
+
+    monkeypatch.setattr(cog_module.campfire, "read_names", read)
+    ctx = _command([_capture()])
+    await cog.campfire_names.callback(cog, ctx, texto=LINK)
+    assert db.row()["campfire_names"] is None
+    assert "não entraram" in _said(ctx)
+
+
+@pytest.mark.parametrize("excluded_as", ["account", "name"])
+async def test_an_excluded_person_cannot_return_as_the_other_identity(excluded_as):
+    row = _review_row(
+        pending_ids=None,
+        excluded_ids="[7]" if excluded_as == "account" else '["Ana"]',
+        campfire_names='["Ana"]',
+    )
+    users = [] if excluded_as == "account" else [_user(7, name="Ana")]
+    cog, _, message, _, db = _db_cog(users, row)
+    message.guild.get_member.side_effect = lambda uid: (
+        _user(7, name="Ana") if uid == 7 else None
+    )
+    assert await cog.start_review(db.row(), reroll=True) == []
+
+
+async def test_repetir_draws_the_registered_number_of_winners():
+    cog, _, _, _, db = _db_cog([_user(i) for i in range(7, 11)], _review_row(winners=3))
+    await cog.on_interaction(_interaction(MOD, "reroll"))
+    assert len(json.loads(db.row()["pending_ids"])) == 3
+
+
 def test_pick_takes_every_new_person_before_anyone_leaving():
     for _ in range(100):
         drawn = giveaways.pick([1, 2, 3, 4], 3, avoid=[1, 2, 3])
         assert 4 in drawn and len(set(drawn)) == 3
+
+
+async def test_two_rerolls_at_once_leave_one_review_that_matches():
+    cog, _, _, mod_channel, db = _db_cog(
+        [_user(i) for i in range(7, 30)], _review_row()
+    )
+    seen = db.row()
+    first, second = await asyncio.gather(
+        cog.start_review(seen, reroll=True), cog.start_review(seen, reroll=True)
+    )
+    assert second is None
+    mod_channel.send.assert_awaited_once()
+    assert json.loads(db.row()["pending_ids"]) == first
+
+
+async def test_a_cancel_that_lost_the_race_does_not_claim_it():
+    cog, _, _, _, db = _db_cog([_user(7)], _review_row())
+    stale = db.row()
+    await cog.on_interaction(_interaction(AUTHOR, "publish"))
+    late = _interaction(MOD, "stop")
+    await cog._stop(late, stale)
+    late.message.edit.assert_not_awaited()
+    assert _whispers(late) == ["Esta revisão acabou de mudar."]
+
+    cog, bot, _, _ = _cog([], row=_row(), changed=0)
+    ctx = _command()
+    await cog.cancelar.callback(cog, ctx, texto=LINK)
+    assert "mudou entretanto" in _said(ctx)
+
+
+async def test_repetir_with_nobody_says_so():
+    cog, _, _, _, _ = _db_cog([], _review_row(pending_ids=None, participants=0))
+    click = _interaction(MOD, "reroll")
+    await cog.on_interaction(click)
+    assert _whispers(click) == ["Não há mais ninguém para tirar."]
+
+
+async def test_newer_draws_do_not_hide_an_open_one():
+    rows = [_row(created_at="2026-12-01")]
+    rows += [
+        _row(message_id=i, status="drawn", winner_ids="[1]", drawn_at=f"2026-12-1{i}")
+        for i in range(1, 8)
+    ]
+    listed = await _Db(*rows).get(giveaways.RECENT_SQL)
+    assert [r["message_id"] for r in listed] == [7, 6, 5, 4, 3, GIVEAWAY]
 
 
 async def test_a_wrong_link_does_not_fall_back_to_the_only_giveaway():
@@ -811,8 +1097,34 @@ async def test_a_renamed_emoji_still_counts():
     assert ids == [1]
 
 
+async def test_no_draw_without_the_trainer_names():
+    cog, bot, _, _ = _cog([_user(7)])
+    bot.db.get_data_from_database.side_effect = RuntimeError("down")
+    with pytest.raises(RuntimeError):
+        await cog.entries(_row())
+
+
+async def test_missing_permissions_are_reported_once():
+    cog, bot, message, mod_channel = _cog([_user(7)])
+    message.channel.fetch_message.side_effect = discord.Forbidden(
+        MagicMock(status=403), "Missing Access"
+    )
+    await _tick(cog, bot, giveaways.DUE_SQL, _row())
+    await cog.draw_due.coro(cog)
+    mod_channel.send.assert_awaited_once()
+    assert str(bot.utility.log_to_file.call_args_list).count("ERROR") == 1
+
+
 def test_a_name_inside_another_word_is_not_replaced():
     assert cog_module._who_to_replace(_ctx(), "Mariana", ["Ana", "Rui"]) is None
     assert cog_module._who_to_replace(_ctx(), "scooby jew", ["ScoobyJew", "Rui"]) == [
         "ScoobyJew"
     ]
+
+
+async def test_registering_a_past_time_warns():
+    cog, _, message, _, _ = _db_cog([])
+    message.guild.id, message.channel.id = 1, 2
+    ctx = _command()
+    await cog.sorteio.callback(cog, ctx, texto=f"{LINK} <t:1000000000:f>")
+    assert "já passou" in _said(ctx)
