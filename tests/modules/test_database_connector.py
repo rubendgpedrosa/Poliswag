@@ -598,6 +598,66 @@ class TestConservativeRetry:
         assert refresh.call_count == 1
 
 
+class TestOutage:
+    """A database that is down must not hold the shared lock for every caller."""
+
+    @staticmethod
+    def _down(mocker):
+        dc, conn = _make_db(_FakeCursor())
+        conn.ping.side_effect = pymysql.MySQLError(2013, "lost on ping")
+        connect = mocker.patch.object(
+            dc, "connect_to_db", side_effect=pymysql.MySQLError(2003, "down")
+        )
+        mocker.patch("modules.database_connector.time.sleep")
+        clock = mocker.patch(
+            "modules.database_connector.time.monotonic", return_value=100.0
+        )
+        return dc, conn, connect, clock
+
+    async def test_one_connect_per_attempt_then_later_calls_fail_at_once(self, mocker):
+        dc, conn, connect, clock = self._down(mocker)
+        with pytest.raises(RuntimeError, match="Exceeded maximum retry"):
+            await dc.get_data_from_database("SELECT 1")
+        assert connect.call_count == 3
+        # The dead handle is closed once, not again on each attempt.
+        conn.close.assert_called_once()
+        clock.return_value = 105.0
+        with pytest.raises(pymysql.MySQLError, match="unreachable"):
+            await dc.get_data_from_database("SELECT 1")
+        with pytest.raises(pymysql.MySQLError, match="unreachable"):
+            await dc.execute_transaction([("UPDATE t SET x=1", None)])
+        assert connect.call_count == 3
+
+    async def test_reconnects_after_the_wait(self, mocker):
+        dc, _, connect, clock = self._down(mocker)
+        with pytest.raises(RuntimeError):
+            await dc.get_data_from_database("SELECT 1", retries=1)
+        good = MagicMock()
+        good.cursor.return_value = _FakeCursor(rowcount=1)
+        connect.side_effect = None
+        connect.return_value = good
+        clock.return_value = 111.0
+        assert await dc.execute_query_to_database("UPDATE t SET x=1") == 1
+        assert dc._reconnect_failed_at is None
+
+    async def test_transaction_goes_on_when_the_dropped_link_reconnects(self, mocker):
+        dc, old = _make_db(_FakeCursor())
+        old.ping.side_effect = pymysql.MySQLError(2006, "idle link dropped")
+        new = MagicMock()
+        new.cursor.return_value = _FakeCursor()
+        mocker.patch.object(dc, "connect_to_db", return_value=new)
+        await dc.execute_transaction([("UPDATE t SET x=1", None)])
+        new.commit.assert_called_once()
+        old.commit.assert_not_called()
+
+    async def test_ping_is_not_asked_to_reconnect(self):
+        dc, conn = _make_db(_FakeCursor(rowcount=1))
+        await dc.execute_query_to_database("UPDATE t SET x=1")
+        await dc.execute_transaction([("UPDATE t SET x=1", None)])
+        assert [c.args for c in conn.ping.call_args_list] == [(), ()]
+        assert all(not c.kwargs for c in conn.ping.call_args_list)
+
+
 class TestRollbackFailureInvalidatesConnection:
     """ANY rollback failure discards the handle, not just 2006/2013.
 
