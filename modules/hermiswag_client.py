@@ -54,9 +54,9 @@ class HermiswagClient:
             async with asyncio.timeout(timeout or self.timeout):
                 async with aiohttp.ClientSession(
                     headers=headers, trust_env=False
-                ) as session:
+                ) as http:
                     data = await self._json(
-                        session,
+                        http,
                         "POST",
                         "/v1/runs",
                         {"input": prompt, "instructions": instructions},
@@ -64,17 +64,17 @@ class HermiswagClient:
                     run_id = data.get("run_id")
                     if not isinstance(run_id, str) or not _RUN_ID.match(run_id):
                         return None
+                    finished = False
                     try:
-                        while True:
-                            data = await self._json(
-                                session, "GET", f"/v1/runs/{run_id}"
-                            )
-                            if data.get("status") in TERMINAL:
-                                break
-                            await asyncio.sleep(self.POLL_INTERVAL)
-                    except asyncio.CancelledError:
-                        await self._stop(session, run_id)
-                        raise
+                        while not finished:
+                            data = await self._json(http, "GET", f"/v1/runs/{run_id}")
+                            finished = data.get("status") in TERMINAL
+                            if not finished:
+                                await asyncio.sleep(self.POLL_INTERVAL)
+                    finally:
+                        # Timeout, cancel or a failed poll: don't leave it running.
+                        if not finished:
+                            await self._stop(http, run_id)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
             return None
         if data.get("status") != "completed" or data.get("partial"):

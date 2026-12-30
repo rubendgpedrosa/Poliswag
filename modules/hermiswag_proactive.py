@@ -14,6 +14,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from modules.hermiswag_client import reply_object
+
 MIN_WAIT = timedelta(minutes=3)  # owner, 2026-11-13
 MAX_AGE = timedelta(hours=3)
 PER_CHANNEL = 3  # questions weighed per channel per run
@@ -84,6 +86,8 @@ def candidates(messages, now, handled, own_id, people=None):
             or spent.get(str(author.id), 0) >= PERSON_LIMIT
         ):
             continue
+        # Count it now: one pass must not take a person past the limit.
+        spent[str(author.id)] = spent.get(str(author.id), 0) + 1
         out.append((message, messages[index + 1 : index + 11]))
     return out
 
@@ -171,18 +175,9 @@ def confirmed_reply(raw):
     sources back them."""
     if not isinstance(raw, str) or len(raw) > 4096:
         return None
-    text = raw.strip()
-    if text.startswith("```"):
-        text = text.strip("`").removeprefix("json").strip()
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(data, dict) or data.get("confident") is not True:
+    data = reply_object(raw)
+    if data is None or data.get("confident") is not True:
         return None
     if data.get("verified_with") not in VERIFIED:
         return None
-    reply = data.get("reply")
-    if not isinstance(reply, str) or not reply.strip():
-        return None
-    return reply.strip()
+    return data["reply"].strip() or None

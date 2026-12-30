@@ -1,10 +1,15 @@
 """Tests for modules.hermiswag_client and its use by ConversationModel."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+from aiohttp import web
+
 from modules.conversation_model import AGENT_INSTRUCTIONS, ConversationModel
 from modules.hermiswag_client import HermiswagClient, reply_text
+from tests.modules.test_hermes_client import server
 
 
 def test_reply_text_accepts_the_json_shape_or_plain_text():
@@ -313,3 +318,74 @@ def test_agent_instructions_keep_only_per_request_rules():
     assert "tabela event" in rules and '{"reply": "..."}' in rules
     assert "capacidades privadas" in rules and "pogoleiria.pt/quests" in rules
     assert "Não guardes eventos" in LEARN_INSTRUCTIONS
+
+
+@pytest.mark.parametrize(
+    "mode,answer,stopped",
+    [
+        ("completed", "Olá", False),
+        ("failed", None, False),
+        ("running", None, True),
+        ("500", None, True),
+    ],
+)
+async def test_ask_stops_every_run_it_gives_up_on(mode, answer, stopped, monkeypatch):
+    paths = []
+
+    async def handler(request):
+        paths.append(request.path)
+        if request.method == "POST":
+            return web.json_response({"run_id": "r"}, status=202)
+        if mode == "500":
+            return web.Response(status=500)
+        return web.json_response({"status": mode, "output": " Olá "})
+
+    async with server(handler) as url:
+        client = HermiswagClient(url, "key", timeout=0.3)
+        monkeypatch.setattr(client, "POLL_INTERVAL", 0.01)
+        assert await client.ask("session", "i", "p") == answer
+    assert ("/v1/runs/r/stop" in paths) is stopped
+
+
+async def test_ask_stops_the_run_when_cancelled(monkeypatch):
+    paths = []
+
+    async def handler(request):
+        paths.append(request.path)
+        return web.json_response({"run_id": "r", "status": "running"})
+
+    async with server(handler) as url:
+        client = HermiswagClient(url, "key")
+        monkeypatch.setattr(client, "POLL_INTERVAL", 0.01)
+        task = asyncio.create_task(client.ask("session", "i", "p"))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert "/v1/runs/r/stop" in paths
+
+
+def test_confirmed_reply_reads_what_the_model_really_writes():
+    from modules.hermiswag_proactive import confirmed_reply
+
+    keys = '"confident": true, "verified_with": "web"}'
+    assert confirmed_reply('{"reply": "um\ndois", ' + keys) == "um\ndois"
+    assert confirmed_reply('Aqui vai: {"reply": "um", ' + keys) == "um"
+
+
+def test_one_pass_respects_the_per_person_limit():
+    from datetime import datetime, timedelta, timezone
+
+    from modules.hermiswag_proactive import candidates
+
+    now = datetime.now(timezone.utc)
+    messages = []
+    for index in range(3):
+        message = MagicMock(id=index, webhook_id=None, mentions=[], reference=None)
+        message.content = "como faço isto agora?"
+        message.created_at = now - timedelta(minutes=10)
+        message.author.bot = False
+        message.author.id = 7
+        messages.append(message)
+    people = {"7": [now.isoformat()] * 2}
+    assert len(candidates(messages, now, set(), 1, people)) == 1
