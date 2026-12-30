@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -62,6 +63,7 @@ class QuestExporter:
     def __init__(self, poliswag):
         self.poliswag = poliswag
         self.output_path = Config.QUEST_JSON_OUTPUT
+        self._lock = asyncio.Lock()
 
     async def export(self, force: bool = False) -> bool:
         """Build the quests payload and write it to disk.
@@ -73,11 +75,17 @@ class QuestExporter:
         to always rewrite. With no live quest at all nothing is written.
 
         Each file is replaced atomically (temp file plus rename: photos,
-        payload, metadata); the three together are not atomic.
+        payload, metadata); the three together are not atomic. Exports run one
+        at a time, and the build and write run in a worker thread so the event
+        loop stays free.
 
         Returns ``True`` when the files were (re)written, ``False`` when the
         content was unchanged or empty and the write was skipped.
         """
+        async with self._lock:
+            return await self._export(force)
+
+    async def _export(self, force: bool) -> bool:
         qs = self.poliswag.quest_search
         await scan_areas.ensure()
 
@@ -124,10 +132,30 @@ class QuestExporter:
             f"QuestExporter: {len(standard_rows) + len(alternative_rows)} quest rows"
         )
 
+        return await asyncio.to_thread(
+            self._build_and_write,
+            (standard_rows, alternative_rows),
+            translations,
+            masterfile,
+            pokemon_names,
+            item_names,
+            force,
+        )
+
+    def _build_and_write(
+        self,
+        row_sets,
+        translations: dict,
+        masterfile: dict,
+        pokemon_names: dict,
+        item_names: dict,
+        force: bool,
+    ) -> bool:
+        """The CPU and disk part of an export (blocking: run off the loop)."""
         photos: dict[str, str] = {}
         merged: dict[str, dict] = {}
         seen_stops: dict[str, set] = {}
-        for rows in (standard_rows, alternative_rows):
+        for rows in row_sets:
             for row in rows:
                 title = self._translate_title(
                     row["quest_title"] or "", row["quest_target"], translations
