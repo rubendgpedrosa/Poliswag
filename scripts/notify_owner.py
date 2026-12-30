@@ -13,6 +13,7 @@ Use --discord for Pokémon GO alerts; generic host alerts retain the HA route.
 """
 
 import argparse
+import http.client
 import json
 import re
 import sys
@@ -43,18 +44,20 @@ def main():
             "message": re.sub(r"\*\*|`", "", message),
             "tag": "poliswag-host",
         }
-        request = urllib.request.Request(
-            endpoint,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
         try:
+            request = urllib.request.Request(
+                endpoint,
+                data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             with urllib.request.urlopen(request, timeout=10):
                 return
-        except OSError as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            # The error text can hold the webhook URL, which is a secret.
             print(
-                f"Home Assistant unreachable ({error}); sending a DM", file=sys.stderr
+                f"Home Assistant unreachable ({type(error).__name__}); sending a DM",
+                file=sys.stderr,
             )
     sys.argv = [sys.argv[0], message, title]
     dm_owner.main()
