@@ -20,6 +20,7 @@ from modules.event_notices import EventNotices
 from modules.event_stats import EventStats
 from modules.fort_watcher import FortReviewView, FortWatcher
 from modules.help_command import EmbedHelpCommand
+from modules.hermiswag_proactive import is_ignored
 from modules.http_client import close_session
 from modules.hundo_alerts import HundoAlerts
 from modules.image_generator import ImageGenerator
@@ -54,7 +55,6 @@ from modules.utility import Utility
 
 LOGGER = logging.getLogger(__name__)
 
-_IGNORED = re.compile(r"\s*!ignore(?:\s|$)", re.I)
 # "c <text>" or "!c <text>" in the owner DM goes to Claude instead of Hermes.
 _CLAUDE = re.compile(r"\s*!?c(?:\s+|$)", re.I)
 # With Claude as the default (!useclaude), "h " sends a DM to Hermes instead.
@@ -143,7 +143,7 @@ class Poliswag(commands.Bot):
         """
         if message.author.bot or message.webhook_id is not None:
             return
-        if _IGNORED.match(message.content):
+        if is_ignored(message.content):
             # "!ignore <text>" is a note the bot must not act on: no Hermes
             # turn, no tag reply, no command.
             return
@@ -252,9 +252,10 @@ class Poliswag(commands.Bot):
         )
 
     async def close(self):
+        # Cogs unload first: a step that is finishing still needs the sessions.
+        await super().close()
         await close_session()
         await self.poracle.close()
-        await super().close()
 
     async def setup_hook(self):
         if not Config.PRIVATE_NAMES:
@@ -293,7 +294,11 @@ class Poliswag(commands.Bot):
         # before a restart keep working.
         self.add_view(EventPanelView(self))
         self.add_view(FortReviewView(self))
-        await self.tree.sync()
+        try:
+            await self.tree.sync()
+        except Exception as e:
+            # The bot has no slash commands of its own: not worth a failed start.
+            self.utility.log_to_file(f"Command tree sync failed: {e}", "WARNING")
 
     async def get_channels(self, only=None):
         """Resolve each configured channel independently.

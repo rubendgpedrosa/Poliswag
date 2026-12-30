@@ -34,6 +34,8 @@ from modules.utility import describe_error
 # Each loop starts this many seconds after the bot is ready, so the four do
 # not reach for the database and Discord in the same second.
 _PASS_SECONDS = 60
+# Docker gives a stop 10 s before it kills; leave room for the rest of close().
+SHUTDOWN_GRACE_SECONDS = 5
 _LOOP_OFFSETS = {"health": 0, "alerts": 15, "display": 30, "chores": 45}
 _LOOP_TITLES = {
     "health": "Saúde do mapa",
@@ -384,7 +386,7 @@ class Scheduled(commands.Cog):
     async def cog_unload(self):
         for loop in self._task_loops():
             loop.cancel()
-        self._runner.cancel_running()
+        await self._runner.finish_running(SHUTDOWN_GRACE_SECONDS)
         print(f"{self.__class__.__name__} unloaded!")
 
     def _task_loops(self):
@@ -970,7 +972,9 @@ class Scheduled(commands.Cog):
             return
 
         since = self._last_error_digest_at or (now - datetime.timedelta(days=1))
-        entries = self.poliswag.utility.read_new_error_entries(since)
+        entries = await asyncio.to_thread(
+            self.poliswag.utility.read_new_error_entries, since
+        )
 
         if entries:
             kept = [g for g in _group_error_entries(entries) if not _restart_blip(*g)]

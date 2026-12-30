@@ -411,3 +411,25 @@ async def test_multiple_readers_both_get_late_result_without_starving(runner):
     await runner.run_pass("loop")
     assert upstream.runs == 2
     assert first.await_count == second.await_count == 2
+
+
+class TestFinishRunning:
+    async def test_waits_for_a_step_then_cancels_the_one_that_hangs(self, log):
+        runner = StepRunner(log)
+        done = []
+
+        async def short():
+            await asyncio.sleep(0.02)
+            done.append("short")
+
+        async def hangs():
+            await asyncio.sleep(60)
+
+        steps = [Step("short", short, budget=0.001), Step("hangs", hangs, budget=0.001)]
+        runner.add_loop("loop", steps)
+        for step in steps:
+            await runner.run_step(step)
+        await runner.finish_running(0.2)
+        await asyncio.sleep(0)
+        assert done == ["short"]
+        assert steps[1]._task.cancelled()

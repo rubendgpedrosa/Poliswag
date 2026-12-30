@@ -1545,11 +1545,13 @@ class TestLifecycle:
     ):
         loops = [MagicMock() for _ in range(4)]
         mocker.patch.object(cog, "_task_loops", return_value=loops)
-        cancel_running = mocker.patch.object(cog._runner, "cancel_running")
+        finish_running = mocker.patch.object(
+            cog._runner, "finish_running", new=AsyncMock()
+        )
         await cog.cog_unload()
         for loop in loops:
             loop.cancel.assert_called_once()
-        cancel_running.assert_called_once()
+        finish_running.assert_awaited_once()
         assert "Scheduled unloaded" in capsys.readouterr().out
 
     def test_the_four_loops_are_the_ones_started(self, cog):

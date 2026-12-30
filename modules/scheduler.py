@@ -234,6 +234,22 @@ class StepRunner:
         ]
         return min(times) if times else self._wall()
 
+    async def finish_running(self, timeout: float) -> None:
+        """Give runs in progress `timeout` seconds to end, then cancel them.
+
+        A step stopped between its post and its marker write posts again after
+        the restart.
+        """
+        tasks = {
+            step._task
+            for steps in self.loops.values()
+            for step in steps
+            if step.running
+        }
+        if tasks:
+            await asyncio.wait(tasks, timeout=timeout)
+        self.cancel_running()
+
     def cancel_running(self) -> None:
         """Stop runs left in the background (the cog is being unloaded)."""
         for steps in self.loops.values():
