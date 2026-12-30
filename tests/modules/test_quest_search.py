@@ -5,6 +5,8 @@ with QuestSearch.__new__(QuestSearch) and set only the attributes each test
 needs, then exercise the pure-logic methods directly.
 """
 
+import asyncio
+import random
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
@@ -1305,3 +1307,162 @@ class TestTranslateFallback:
         quest = {"quest_title": "quest_unknown_key", "quest_target": "5"}
         qs.add_quest_to_found_quests(found, quest)
         assert found[0]["quest_title"] == "quest_unknown_key"
+
+
+# --- review fixes: duplicates, event loop, missing data ------------------------
+
+
+def _stardust_stop(name="Stop", lat=39.75, lon=-8.80, title="quest_catch_pokemon"):
+    return {
+        "name": name,
+        "lat": lat,
+        "lon": lon,
+        "quest_title": title,
+        "quest_target": 3,
+        "quest_reward_type": 3,
+        "quest_reward_amount": 500,
+        "quest_pokemon_id": None,
+        "quest_item_id": None,
+        "quest_expiry": 4102444800,
+    }
+
+
+class TestOverlappingTrackedWords:
+    async def test_a_stop_matched_by_two_words_counts_once(self, qs, mocker):
+        qs.poliswag.db = AsyncMock()
+        qs.poliswag.db.get_data_from_database.return_value = [
+            {"target": "stardust"},
+            {"target": "catch"},
+        ]
+        qs.poliswag.quest_search = qs
+        stop = _stardust_stop()
+        qs.get_quest_data = AsyncMock(return_value={"data": [stop]})
+        qs.get_alternative_quest_data = AsyncMock(return_value={"data": []})
+        mocker.patch("modules.quest_search.scan_areas.ensure", AsyncMock())
+        mocker.patch("modules.quest_search.scan_areas.area_for", return_value="leiria")
+        build = mocker.patch(
+            "modules.embeds.build_tracked_summary_embeds", new=AsyncMock()
+        )
+        channel = MagicMock()
+        channel.send = AsyncMock()
+
+        await qs.check_tracked(channel)
+
+        groups = [g for call in build.await_args_list for g in call.args[1].values()]
+        assert groups and all(len(g["pokestops"]) == 1 for g in groups)
+
+
+class TestTrackedRunYields:
+    async def test_other_tasks_run_between_searches(self, qs, mocker):
+        qs.poliswag.db = AsyncMock()
+        qs.poliswag.db.get_data_from_database.return_value = [
+            {"target": f"word{i}"} for i in range(5)
+        ]
+        qs.poliswag.quest_search = qs
+        ticks = []
+        seen = []
+
+        async def find(search, area):
+            seen.append(len(ticks))
+
+        async def ticker():
+            while True:
+                ticks.append(1)
+                await asyncio.sleep(0)
+
+        mocker.patch.object(qs, "find_quest_by_search_keyword", side_effect=find)
+        mocker.patch("modules.quest_search.scan_areas.ensure", AsyncMock())
+        task = asyncio.create_task(ticker())
+        await qs.check_tracked(MagicMock())
+        task.cancel()
+
+        assert seen == sorted(set(seen))
+
+
+class TestFenceTestOnlyForMatches:
+    def test_a_quest_that_does_not_match_is_not_located(self, qs, mocker):
+        area_for = mocker.patch(
+            "modules.quest_search.scan_areas.area_for", return_value="leiria"
+        )
+        stop = _stardust_stop()
+        assert not qs.is_quest_relevant(stop, "ditto", [], [], "leiria")
+        area_for.assert_not_called()
+        assert qs.is_quest_relevant(stop, "catch", [], [], "leiria")
+        assert not qs.is_quest_relevant(stop, "catch", [], [], "marinha")
+
+
+class TestAddWithIndex:
+    def test_same_groups_as_without_an_index(self, qs):
+        stops = [
+            _stardust_stop(f"S{i % 7}", title=f"quest_{i % 3}") for i in range(60)
+        ]
+        plain, indexed, index = [], [], {}
+        for stop in stops:
+            qs.add_quest_to_found_quests(plain, stop)
+            qs.add_quest_to_found_quests(indexed, stop, index)
+        assert indexed == plain
+        assert [len(g["quests"]) for g in plain] == [7, 7, 7]
+
+
+class TestNearestNeighborOrder:
+    def test_same_walk_as_the_plain_greedy(self, qs):
+        rng = random.Random(7)
+        # A coarse grid gives equal distances and repeated stops.
+        stops = [
+            {"name": "s", "lat": rng.randrange(6) / 10, "lon": str(rng.randrange(6))}
+            for _ in range(120)
+        ]
+
+        remaining = list(stops)
+        current = max(remaining, key=lambda s: float(s["lat"]))
+        remaining.remove(current)
+        expected = [current]
+        while remaining:
+            current = min(
+                remaining,
+                key=lambda s: (float(s["lat"]) - float(expected[-1]["lat"])) ** 2
+                + (float(s["lon"]) - float(expected[-1]["lon"])) ** 2,
+            )
+            remaining.remove(current)
+            expected.append(current)
+
+        assert qs._sort_nearest_neighbor(stops) == expected
+
+
+class TestWithoutMasterfile:
+    def test_grouping_an_item_reward_does_not_fail(self, qs):
+        qs.masterfile_data = None
+        stop = {
+            **_stardust_stop(),
+            "quest_reward_type": 2,
+            "quest_item_id": 1,
+            "quest_slug": "reward/unknown/0.png",
+        }
+        groups = qs.group_pokestops_by_reward([{"quest_title": "T", "quests": [stop]}])
+        assert [len(g["pokestops"]) for g in groups.values()] == [1]
+
+    def test_missing_name_files_give_no_ids(self, qs):
+        assert qs.get_pokemon_id_by_pokemon_name_map("pika") == []
+        assert qs.get_item_id_by_item_name_map("ball") == []
+
+
+class TestNameMapRebuild:
+    def test_maps_in_use_are_replaced_not_mutated(self, qs, tmp_path):
+        qs.POKEMON_NAME_FILE = str(tmp_path / "pokemon.json")
+        qs.ITEM_NAME_FILE = str(tmp_path / "item.json")
+        qs.pokemon_name_map = old_pokemon = {"1": "bulbasaur"}
+        qs.item_name_map = old_item = {"9": "old"}
+        qs.generate_pokemon_item_name_map()
+        assert old_pokemon == {"1": "bulbasaur"}
+        assert old_item == {"9": "old"}
+        assert qs.pokemon_name_map["25"] == "pikachu"
+        assert qs.item_name_map["2"] == "great ball"
+
+
+class TestStopWithoutName:
+    def test_embed_says_pokestop(self, qs):
+        embed = qs.create_quest_embed(
+            "T", [{"lat": 39.7, "lon": -8.8, "name": None}], area="leiria"
+        )
+        assert "**A** · Pokéstop" in embed.description
+        assert "None" not in embed.description

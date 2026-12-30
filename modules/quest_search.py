@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import time
@@ -197,40 +198,54 @@ class QuestSearch:
             sample_item = next(iter(self.masterfile_data["items"].items()), None)
             logging.info(f"Sample item structure: {sample_item}")
 
-        self.pokemon_name_map = {}
+        # Built aside and assigned once: this runs in a worker thread while
+        # searches iterate the current maps.
+        pokemon_name_map = {}
         for pokemon_id, details in self.masterfile_data["pokemon"].items():
             if isinstance(details, dict) and "name" in details:
-                self.pokemon_name_map[pokemon_id] = details["name"].lower()
+                pokemon_name_map[pokemon_id] = details["name"].lower()
             else:
                 # Handle the case where details is a string or doesn't have a "name" key
                 logging.warning(
                     f"Unexpected pokemon data format for ID {pokemon_id}: {details}"
                 )
 
-        self.item_name_map = {}
+        item_name_map = {}
         for item_id, details in self.masterfile_data["items"].items():
             if isinstance(details, dict) and "name" in details:
-                self.item_name_map[item_id] = details["name"].lower()
+                item_name_map[item_id] = details["name"].lower()
             elif isinstance(details, str):
                 # If details is directly a string, use it as the name
-                self.item_name_map[item_id] = details.lower()
+                item_name_map[item_id] = details.lower()
             else:
                 logging.warning(
                     f"Unexpected item data format for ID {item_id}: {details}"
                 )
 
+        self.pokemon_name_map = pokemon_name_map
+        self.item_name_map = item_name_map
+
         try:
             with open(self.POKEMON_NAME_FILE, "w") as file:
-                json.dump(self.pokemon_name_map, file, indent=4)
+                json.dump(pokemon_name_map, file, indent=4)
             with open(self.ITEM_NAME_FILE, "w") as file:
-                json.dump(self.item_name_map, file, indent=4)
+                json.dump(item_name_map, file, indent=4)
         except Exception as e:
             logging.error(f"Error generating pokemon/item name map: {e}")
 
+    @staticmethod
+    def _read_name_file(path):
+        """A saved name map; empty when there is no readable file yet."""
+        try:
+            with open(path, "r") as file:
+                return json.load(file)
+        except (OSError, ValueError) as e:
+            logging.warning(f"Name map unavailable ({path}): {e}")
+            return {}
+
     def get_pokemon_id_by_pokemon_name_map(self, search_keyword):
         if not self.pokemon_name_map:
-            with open(self.POKEMON_NAME_FILE, "r") as file:
-                self.pokemon_name_map = json.load(file)
+            self.pokemon_name_map = self._read_name_file(self.POKEMON_NAME_FILE)
 
         if not self.pokemon_name_map:
             return []
@@ -245,8 +260,7 @@ class QuestSearch:
 
     def get_item_id_by_item_name_map(self, search_keyword):
         if not self.item_name_map:
-            with open(self.ITEM_NAME_FILE, "r") as file:
-                self.item_name_map = json.load(file)
+            self.item_name_map = self._read_name_file(self.ITEM_NAME_FILE)
 
         if not self.item_name_map:
             return []
@@ -303,6 +317,7 @@ class QuestSearch:
 
     def find_and_process_quest_by_search_keyword(self, search, area, quest_data):
         found_quests = []
+        index = {}
         mapped_pokemon_ids = self.get_pokemon_id_by_pokemon_name_map(search)
         mapped_item_ids = self.get_item_id_by_item_name_map(search)
 
@@ -311,7 +326,7 @@ class QuestSearch:
                 quest, search, mapped_pokemon_ids, mapped_item_ids, area
             ):
                 quest["quest_slug"] = self.generate_quest_slug_for_image(quest)
-                self.add_quest_to_found_quests(found_quests, quest)
+                self.add_quest_to_found_quests(found_quests, quest, index)
 
         return found_quests
 
@@ -329,16 +344,16 @@ class QuestSearch:
 
         quest_title_translated = self._translate_quest_title(quest_title, quest_target)
 
-        if self.is_location_relevant(quest, area):
-            return (
-                search in quest_title_translated.lower()
-                or quest_pokemon_id in mapped_pokemon_ids
-                or quest_item_id in mapped_item_ids
-                or (search in "mega energy" and quest_reward_type == 12)
-                or (search in "experience" and quest_reward_type == 1)
-                or (search in "stardust" and quest_reward_type == 3)
-            )
-        return False
+        matches = (
+            search in quest_title_translated.lower()
+            or quest_pokemon_id in mapped_pokemon_ids
+            or quest_item_id in mapped_item_ids
+            or (search in "mega energy" and quest_reward_type == 12)
+            or (search in "experience" and quest_reward_type == 1)
+            or (search in "stardust" and quest_reward_type == 3)
+        )
+        # The fence test is the expensive one: only for quests that match.
+        return matches and self.is_location_relevant(quest, area)
 
     def _translate_quest_title(self, quest_title, quest_target):
         """Look up the PT translation for a quest title.
@@ -371,7 +386,13 @@ class QuestSearch:
             return False
         return scan_areas.area_for(lat, lon) == area
 
-    def add_quest_to_found_quests(self, found_quests, quest):
+    def add_quest_to_found_quests(self, found_quests, quest, index=None):
+        """Add the quest under its title, once per stop, picture and amount.
+
+        ``index`` (title -> (group, stop keys)) lets a caller that adds many
+        quests avoid rebuilding the keys each time; it must be used for every
+        add to ``found_quests``.
+        """
         fields = _quest_fields(quest)
         quest_title = (fields["title"] or "").lower()
         quest_target = fields["target"]
@@ -393,13 +414,20 @@ class QuestSearch:
                 ),
             )
 
-        for found_quest in found_quests:
-            if found_quest["quest_title"] == quest_title_translated:
-                existing = {stop_key(stop) for stop in found_quest["quests"]}
-                if stop_key(quest) not in existing:
-                    found_quest["quests"].append(quest)
-                return
-        found_quests.append({"quest_title": quest_title_translated, "quests": [quest]})
+        if index is None:
+            index = {
+                group["quest_title"]: (group, {stop_key(s) for s in group["quests"]})
+                for group in found_quests
+            }
+        if quest_title_translated not in index:
+            group = {"quest_title": quest_title_translated, "quests": []}
+            found_quests.append(group)
+            index[quest_title_translated] = (group, set())
+        group, existing = index[quest_title_translated]
+        key = stop_key(quest)
+        if key not in existing:
+            existing.add(key)
+            group["quests"].append(quest)
 
     def generate_quest_slug_for_image(self, quest):
         """Generate a quest slug for image URLs."""
@@ -445,21 +473,14 @@ class QuestSearch:
         """
         if len(stops) <= 1:
             return list(stops)
-        remaining = list(stops)
-        current = max(remaining, key=lambda s: float(s["lat"]))
-        remaining.remove(current)
-        result = [current]
+        remaining = [(float(s["lat"]), float(s["lon"]), s) for s in stops]
+        start = max(range(len(remaining)), key=lambda i: remaining[i][0])
+        lat, lon, stop = remaining.pop(start)
+        result = [stop]
         while remaining:
-            nearest = min(
-                remaining,
-                key=lambda s: (
-                    (float(s["lat"]) - float(current["lat"])) ** 2
-                    + (float(s["lon"]) - float(current["lon"])) ** 2
-                ),
-            )
-            remaining.remove(nearest)
-            result.append(nearest)
-            current = nearest
+            distances = [(a - lat) ** 2 + (o - lon) ** 2 for a, o, _ in remaining]
+            lat, lon, stop = remaining.pop(distances.index(min(distances)))
+            result.append(stop)
         return result
 
     def group_pokestops_geographically(self, pokestops, max_per_group=10):
@@ -507,7 +528,8 @@ class QuestSearch:
             lat, lon = stop["lat"], stop["lon"]
             maps_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
             label = chr(65 + idx)  # A, B, C … matches the static map markers
-            lines.append(f"**{label}** · {stop['name']} — [🗺️ Mapa]({maps_url})")
+            name = stop["name"] or "Pokéstop"
+            lines.append(f"**{label}** · {name} — [🗺️ Mapa]({maps_url})")
 
         embed = status_embed(quest_title, "\n".join(lines), color=color)
 
@@ -538,7 +560,10 @@ class QuestSearch:
 
     def group_pokestops_by_reward(self, found_quests):
         """Stops that show the same message: keyed by (picture, title, amount)."""
+        masterfile = self.masterfile_data or {}
         reward_groups = {}
+        # Two tracked words can find the same quest: count each stop once.
+        seen_stops = {}
         for quest_group in found_quests:
             quest_title = quest_group["quest_title"]
             for pokestop in quest_group["quests"]:
@@ -548,6 +573,15 @@ class QuestSearch:
                 key = (pokestop["quest_slug"], quest_title, amount)
                 if key not in reward_groups:
                     reward_groups[key] = {"title": quest_title, "pokestops": []}
+                    seen_stops[key] = set()
+                stop = (
+                    pokestop.get("name"),
+                    pokestop.get("lat"),
+                    pokestop.get("lon"),
+                )
+                if stop in seen_stops[key]:
+                    continue
+                seen_stops[key].add(stop)
                 reward_groups[key]["pokestops"].append(pokestop)
 
         for group_data in reward_groups.values():
@@ -559,7 +593,7 @@ class QuestSearch:
             item_id = fields["item_id"] or ""
 
             if reward_type == 2:  # Item
-                if amount and item_id and "items" in self.masterfile_data:
+                if amount and item_id and "items" in masterfile:
                     item_name = self._masterfile_name("items", item_id)
                     if item_name:
                         group_data["reward_text"] = f"{amount}x {item_name}"
@@ -569,8 +603,8 @@ class QuestSearch:
                     group_data["reward_text"] = f"{amount} Stardust"
 
             elif reward_type == 4:  # Candies
-                if amount and pokemon_id and "pokemon" in self.masterfile_data:
-                    pokemon_data = self.masterfile_data["pokemon"].get(
+                if amount and pokemon_id and "pokemon" in masterfile:
+                    pokemon_data = masterfile["pokemon"].get(
                         str(pokemon_id), None
                     )
                     if isinstance(pokemon_data, dict) and "name" in pokemon_data:
@@ -581,8 +615,8 @@ class QuestSearch:
                         group_data["reward_text"] = f"{amount} Candy"
 
             elif reward_type == 7:  # Pokemon
-                if pokemon_id and "pokemon" in self.masterfile_data:
-                    pokemon_data = self.masterfile_data["pokemon"].get(
+                if pokemon_id and "pokemon" in masterfile:
+                    pokemon_data = masterfile["pokemon"].get(
                         str(pokemon_id), None
                     )
                     if isinstance(pokemon_data, dict) and "name" in pokemon_data:
@@ -591,7 +625,7 @@ class QuestSearch:
                         group_data["reward_text"] = pokemon_data
 
             elif reward_type == 12:  # Mega Energy
-                if amount and pokemon_id and "pokemon" in self.masterfile_data:
+                if amount and pokemon_id and "pokemon" in masterfile:
                     pokemon_name = self._masterfile_name("pokemon", pokemon_id)
                     if pokemon_name:
                         group_data["reward_text"] = (
@@ -629,6 +663,8 @@ class QuestSearch:
                 )
                 if found_quests:
                     found_by_area[row["area_key"]].extend(found_quests)
+                # Cached data means the search never yields on its own.
+                await asyncio.sleep(0)
 
         if not any(found_by_area.values()):
             self.poliswag.utility.log_to_file("Nenhuma quest seguida encontrada.")

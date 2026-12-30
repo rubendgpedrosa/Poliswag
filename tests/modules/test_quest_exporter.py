@@ -1,4 +1,7 @@
+import asyncio
 import hashlib
+import threading
+import time
 
 import pytest
 
@@ -1029,3 +1032,33 @@ def test_a_named_encounter_still_carries_its_species():
     reward = exporter._map_reward(7, None, None, 714, {"714": "Noibat"}, {})
     assert reward["type"] == "encounter_714"
     assert reward["label"] == "Noibat encounter"
+
+
+class TestExportOffTheEventLoop:
+    async def test_build_and_write_run_in_a_worker_thread(self, tmp_path, mocker):
+        exporter = TestExport._make_exporter(tmp_path, [TestExport._row("A", 500)])
+        threads = []
+        real = exporter._write_json_atomic
+
+        def spy(target, data):
+            threads.append(threading.current_thread())
+            real(target, data)
+
+        mocker.patch.object(exporter, "_write_json_atomic", side_effect=spy)
+        assert await exporter.export() is True
+        assert threads and threading.main_thread() not in threads
+
+    async def test_two_exports_do_not_overlap(self, tmp_path, mocker):
+        exporter = TestExport._make_exporter(tmp_path, [TestExport._row("A", 500)])
+        running, most = [], []
+
+        def slow(*args):
+            running.append(1)
+            most.append(len(running))
+            time.sleep(0.05)
+            running.pop()
+            return True
+
+        mocker.patch.object(exporter, "_build_and_write", side_effect=slow)
+        await asyncio.gather(exporter.export(), exporter.export())
+        assert most == [1, 1]
