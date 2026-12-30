@@ -247,7 +247,7 @@ async def test_refresh_reads_the_registry_and_dragonite_then_caches(
         scan_areas.Config, "SCAN_AREA_CACHE", str(tmp_path / "areas.json")
     )
 
-    async def fetch(rows):
+    async def fetch(rows, log=None):
         return {
             "leiria": TWO_FENCES["leiria"],
             "marinha": TWO_FENCES["marinha"],
@@ -270,7 +270,7 @@ async def test_dragonite_failure_falls_back_to_the_disk_cache(monkeypatch, tmp_p
     # A previous good fetch left the cache on disk.
     scan_areas._write_cache({"moita": MOITA_FENCE}, [MOITA_ROW])
 
-    async def fail(rows):
+    async def fail(rows, log=None):
         raise RuntimeError("Dragonite is restarting")
 
     monkeypatch.setattr(scan_areas, "_fetch_fences", fail)
@@ -286,7 +286,7 @@ async def test_dragonite_failure_without_a_cache_keeps_classification_empty(
     _registry(_rows())
     monkeypatch.setattr(scan_areas.Config, "SCAN_AREA_CACHE", str(tmp_path / "no.json"))
 
-    async def fail(rows):
+    async def fail(rows, log=None):
         raise RuntimeError("Dragonite is down")
 
     monkeypatch.setattr(scan_areas, "_fetch_fences", fail)
@@ -308,7 +308,7 @@ async def test_the_registry_is_one_unit_on_the_given_handle(monkeypatch, tmp_pat
         scan_areas.Config, "SCAN_AREA_CACHE", str(tmp_path / "areas.json")
     )
 
-    async def fetch(rows):
+    async def fetch(rows, log=None):
         return {}
 
     monkeypatch.setattr(scan_areas, "_fetch_fences", fetch)
@@ -381,7 +381,7 @@ async def test_ensure_refreshes_at_most_every_ten_minutes(monkeypatch, tmp_path)
         scan_areas.Config, "SCAN_AREA_CACHE", str(tmp_path / "areas.json")
     )
 
-    async def fetch(rows):
+    async def fetch(rows, log=None):
         calls.append(1)
         return {"moita": MOITA_FENCE}
 
@@ -455,3 +455,35 @@ def test_a_dragonite_name_matches_its_row_ignoring_case():
     stored = [_stored("leiria", "Leiria", 1, active=0)]
     rows = scan_areas.merge_registry(stored, [{"name": "leiria", "enabled": True}])
     assert [(row["area_key"], row["active"]) for row in rows] == [("leiria", 1)]
+
+
+# ---------------------------------------------------------------------------
+# One bad area
+
+
+async def test_one_bad_area_does_not_hold_back_the_other_fences(monkeypatch, tmp_path):
+    cache = tmp_path / "areas.json"
+    monkeypatch.setattr(scan_areas.Config, "SCAN_AREA_CACHE", str(cache))
+    _registry([*TWO_AREAS, MOITA_ROW])
+    # Moita has a good cached fence; Marinha has none anywhere.
+    scan_areas._write_cache({"moita": MOITA_FENCE}, [MOITA_ROW])
+
+    async def fetch_json(session, url):
+        if url.endswith("/v2/areas/"):
+            return [{"id": 1, "name": "leiria"}, {"id": 2, "name": "marinha"}]
+        if url.endswith("/v2/areas/1"):
+            return {"geometry": TWO_FENCES["leiria"]}
+        return {"geofence": None}
+
+    monkeypatch.setattr(scan_areas, "_fetch_json", fetch_json)
+    monkeypatch.setattr(scan_areas, "_session", lambda: MagicMock())
+    log = MagicMock()
+    assert await scan_areas.refresh(log) is True
+
+    assert scan_areas.area_for(*LEIRIA_POINT) == "leiria"
+    assert scan_areas.area_for(*MOITA_POINT) == "moita"
+    assert scan_areas.area_bbox("marinha") is None
+    assert set(json.loads(cache.read_text())["areas"]) == {"leiria", "moita"}
+    messages = [call.args[0] for call in log.call_args_list]
+    assert any("'marinha' has no usable geofence" in m for m in messages)
+    assert any("'moita' is not in /v2/areas/" in m for m in messages)

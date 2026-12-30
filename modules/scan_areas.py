@@ -586,28 +586,42 @@ async def _fetch_json(session, url: str):
         return await response.json(content_type=None)
 
 
-async def _fetch_fences(rows: list[dict]) -> dict[str, object]:
-    """Raw geofence payload per active area; raises when Dragonite fails."""
+async def _fetch_area_geometry(session, base: str, items: list[dict], name: str):
+    """The raw geofence payload of one Dragonite area; raises when unusable."""
+    item, area_id = _area_id(items, name)
+    if item is None:
+        raise LookupError(f"Dragonite area {name!r} is not in /v2/areas/")
+    detail = item
+    if area_id is not None:
+        detail = await _fetch_json(session, f"{base}/v2/areas/{area_id}")
+    geometry = _geometry_from(detail) or _geometry_from(item)
+    if not normalize_geometry(geometry):
+        raise ValueError(f"Dragonite area {name!r} has no usable geofence")
+    return geometry
+
+
+async def _fetch_fences(rows: list[dict], log=None) -> dict[str, object]:
+    """Raw geofence payload per active area that has a good one.
+
+    Raises only when the area listing fails; a single bad area is logged and
+    left out, so it cannot hold back the other areas' fences.
+    """
     base = Config.DRAGONITE_API_URL.rstrip("/")
     session = _session()
     listing = await _fetch_json(session, f"{base}/v2/areas/")
     items = _area_items(listing)
     geometries: dict[str, object] = {}
     for row in rows:
-        item, area_id = _area_id(items, row["dragonite_area"])
-        if item is None:
-            raise LookupError(
-                f"Dragonite area {row['dragonite_area']!r} is not in /v2/areas/"
+        try:
+            geometries[row["area_key"]] = await _fetch_area_geometry(
+                session, base, items, row["dragonite_area"]
             )
-        detail = item
-        if area_id is not None:
-            detail = await _fetch_json(session, f"{base}/v2/areas/{area_id}")
-        geometry = _geometry_from(detail) or _geometry_from(item)
-        if not normalize_geometry(geometry):
-            raise ValueError(
-                f"Dragonite area {row['dragonite_area']!r} has no usable geofence"
-            )
-        geometries[row["area_key"]] = geometry
+        except Exception as error:
+            message = f"Dragonite area fence unavailable: {error!r}"
+            if log:
+                log(message, "ERROR")
+            else:
+                logger.error(message)
     return geometries
 
 
@@ -655,7 +669,7 @@ async def refresh(log=None) -> bool:
         geometries: dict[str, object] = {}
         fetched = True
         try:
-            geometries = await _fetch_fences(active)
+            geometries = await _fetch_fences(active, _log)
         except Exception as error:
             fetched = False
             _log(f"Dragonite area fences unavailable: {error}", "ERROR")
