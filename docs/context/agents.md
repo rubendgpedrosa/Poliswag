@@ -372,6 +372,8 @@ Gyms (+ team), current Quests (reward, AR, expiry) or live Max Battles (boss,
 level, end), for one registry area or all, at most 5000 rows, fixed parameterized
 queries inside the registry box and `area_for` per row.
 
+A file holds at most `MAX_ROWS` (5000) rows. When cut, normal and AR quests share the space and the caption says that the list is incomplete.
+
 **Channels and learning (owner, 2026-11-08).** Hermiswag keeps the channel's
 conversation in every channel (owner, 2026-11-09): one session per channel per
 day plus the last 15 channel messages. A reply to one of Poliswag's plain-text

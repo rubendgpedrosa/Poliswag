@@ -9,7 +9,7 @@ from modules import public_dumps, scan_areas
 from modules.public_dumps import PublicDumps
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def _one_area():
     scan_areas.install(
         [{"area_key": "leiria", "label": "Leiria", "sort_order": 1, "active": 1}],
@@ -42,6 +42,7 @@ def _dumps(normal, ar):
     return PublicDumps(db, SimpleNamespace(_display=lambda _: None)), queries
 
 
+@pytest.mark.usefixtures("_one_area")
 @pytest.mark.parametrize(
     "normal, ar, kept_normal, kept_ar",
     [(8, 8, 5, 5), (20, 2, 8, 2), (2, 20, 2, 8), (20, 0, 10, 0)],
@@ -61,6 +62,7 @@ async def test_cut_quests_keep_both_kinds_and_say_so(
     assert "Pede uma área" in caption
 
 
+@pytest.mark.usefixtures("_one_area")
 async def test_a_full_list_has_no_warning(monkeypatch):
     monkeypatch.setattr(public_dumps, "MAX_ROWS", 10)
     dumps, _ = _dumps(5, 5)
@@ -69,6 +71,7 @@ async def test_a_full_list_has_no_warning(monkeypatch):
     assert "incompleta" not in caption
 
 
+@pytest.mark.usefixtures("_one_area")
 @pytest.mark.parametrize("kind", ["pokestops", "gyms"])
 async def test_the_fence_filter_sees_every_row_of_the_box(monkeypatch, kind):
     monkeypatch.setattr(public_dumps, "MAX_ROWS", 10)
@@ -78,3 +81,19 @@ async def test_the_fence_filter_sees_every_row_of_the_box(monkeypatch, kind):
     assert "das 30 linhas" in caption
     assert "Pede uma área" not in caption
     assert all("LIMIT" not in sql for sql in queries)
+
+
+def test_dump_requests_pick_a_kind_and_an_area():
+    from modules.public_dumps import dump_request
+
+    assert dump_request("Dá-me a lista de Pokéstops de Leiria") == (
+        "pokestops",
+        "leiria",
+    )
+    assert dump_request("exporta as quests todas") == ("quests", None)
+    assert dump_request("lista de max battles na Marinha Grande") == (
+        "maxbattles",
+        "marinha",
+    )
+    assert dump_request("onde fica o gym da sé?") is None
+    assert dump_request("lista de compras") is None

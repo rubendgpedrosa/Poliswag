@@ -6,21 +6,19 @@ from unittest.mock import AsyncMock
 import pytest
 
 from modules.background_prediction import background_rule_for
+from modules.config import Config
 from modules.shiny_roll import is_background_at, personal_draws
-from tests.modules import test_shiny_alerts as shiny_fixtures
-from tests.modules.test_shiny_alerts import recipient, spawn, with_spawns
+from tests.shiny_data import OWNER, make_alerts, recipient, spawn, with_spawns
 
 
 @pytest.fixture
 def alerts():
-    return shiny_fixtures.alerts.__wrapped__()
+    return make_alerts()
 
 
 @pytest.fixture(autouse=True)
 def only_the_owner(mocker):
-    mocker.patch.object(
-        shiny_fixtures.Config, "SHINY_ALERT_USER_IDS", [shiny_fixtures.OWNER]
-    )
+    mocker.patch.object(Config, "SHINY_ALERT_USER_IDS", [OWNER])
 
 
 def rule(**changes):

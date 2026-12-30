@@ -126,7 +126,7 @@ class DatabaseConnector:
         without it, one the client gave up on keeps running.
 
         This is the only way a module gets a connection. Nothing outside this
-        file calls connect() (tests/test_database_access.py).
+        file calls connect() (tests/guards/test_database_access.py).
         """
         extra = {}
         if max_statement_time:

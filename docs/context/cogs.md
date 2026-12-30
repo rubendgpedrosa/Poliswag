@@ -30,3 +30,7 @@ Four cogs went after seven weeks without a logged use (the action log from 2026-
 - Poracle channels and rules: Poracle's own database and API (`!notify` had not changed a rule since the log began).
 - Owner requests: the private Hermes / Claude DM conversation. The host worker (`poliswag-agent.service`) stays, as Hermiswag's fallback for public replies.
 - The tables `account_lure`, `lure_lock` and `polisnatch_job` are left in place, unused.
+
+## Giveaway review and announcement retry (2026-12-30)
+
+One lock per giveaway covers read, decide and write. A draw in review cannot be registered again, and its buttons carry a fingerprint of the names they show. A publication cut by a restart is announced on the next tick, after a search for the existing reply.

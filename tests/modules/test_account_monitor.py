@@ -13,6 +13,7 @@ from modules.account_monitor import (
     summarize_accounts,
 )
 from modules.config import Config
+from tests.fakes import AsyncItems
 
 
 @pytest.fixture
@@ -245,20 +246,6 @@ class TestOutStatusesConstant:
         assert len(OUT_STATUSES) == len(set(OUT_STATUSES))
 
 
-class _AsyncChannelHistory:
-    """An async-iterable stand-in for channel.history()."""
-
-    def __init__(self, messages):
-        self._messages = messages
-
-    def __aiter__(self):
-        async def gen():
-            for m in self._messages:
-                yield m
-
-        return gen()
-
-
 class TestUpdateChannelAccountsStats:
     """AccountMonitor.update_channel_accounts_stats end-to-end branches."""
 
@@ -269,9 +256,7 @@ class TestUpdateChannelAccountsStats:
 
     async def _setup_channel(self, account_monitor, existing_messages):
         channel = MagicMock()
-        channel.history = MagicMock(
-            return_value=_AsyncChannelHistory(existing_messages)
-        )
+        channel.history = MagicMock(return_value=AsyncItems(existing_messages))
         channel.send = AsyncMock()
         account_monitor.poliswag.ACCOUNTS_CHANNEL = channel
         account_monitor.poliswag.user = MagicMock(name="self_user")
@@ -610,7 +595,7 @@ class TestAccountCardFailureLevels:
     @pytest.fixture
     def card(self, account_monitor):
         channel = MagicMock()
-        channel.history = MagicMock(return_value=_AsyncChannelHistory([]))
+        channel.history = MagicMock(return_value=AsyncItems([]))
         channel.send = AsyncMock()
         account_monitor.poliswag.ACCOUNTS_CHANNEL = channel
         account_monitor.build_account_card = AsyncMock(return_value=b"PNG")
@@ -788,9 +773,7 @@ class TestStatusBodyIsPublished:
 
     async def _run(self, account_monitor, mocker, existing_messages=()):
         channel = MagicMock()
-        channel.history = MagicMock(
-            return_value=_AsyncChannelHistory(list(existing_messages))
-        )
+        channel.history = MagicMock(return_value=AsyncItems(list(existing_messages)))
         channel.send = AsyncMock()
         account_monitor.poliswag.ACCOUNTS_CHANNEL = channel
         mocker.patch(

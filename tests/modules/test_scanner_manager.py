@@ -18,7 +18,6 @@ def sm():
     s.poliswag = MagicMock()
     s.poliswag.db = AsyncMock()
     s.poliswag.utility.time_now = MagicMock(return_value="2024-01-02T00:00:00")
-    s.SCANNER_CONTAINER_NAME = None
     return s
 
 
