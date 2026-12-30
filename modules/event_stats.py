@@ -83,6 +83,12 @@ _RAID_LEVELS = {
 }
 
 
+def _names_boss(named: str, boss: str) -> bool:
+    """Whether `boss` is in `named` as a whole name: "mewtwo" does not name
+    Mew, nor "porygon-z" Porygon."""
+    return bool(re.search(rf"(?<![\w-]){re.escape(boss.lower())}(?![\w-])", named))
+
+
 class EventStats(LoggingMixin):
     """Post-event stats summaries, sourced from golbat's own aggregate
     stats tables (raid_stats, pokemon_stats, pokemon_hundo_stats,
@@ -370,7 +376,7 @@ class EventStats(LoggingMixin):
         rows = [
             row
             for row in rows
-            if self._pokemon_name(int(row["pokemon_id"])).lower() in named
+            if _names_boss(named, self._pokemon_name(int(row["pokemon_id"])))
         ]
         if not rows:
             return None
