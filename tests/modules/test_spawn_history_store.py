@@ -412,18 +412,14 @@ class TestLeaderboard:
                 spawn_history.read_leaderboard(connection, 1), 1
             )
 
-    def test_a_trainer_without_a_player_id_is_refused(self, monkeypatch):
-        result_trainers = trainer_rows([("ghost", "not-an-id")])
-        connection = MagicMock()
-        cursor = connection.cursor.return_value
-        cursor.fetchall.side_effect = state_fetches(int(time.time())) + [
-            result_trainers,
+    def test_a_trainer_without_a_player_id_is_skipped(self, monkeypatch, caplog):
+        result = self.run_leaderboard(
+            monkeypatch,
+            trainer_rows([("ghost", "not-an-id"), ("solo", PLAYER_A)]),
             [],
-        ]
-        with pytest.raises(ValueError, match="ID"):
-            spawn_history.build_leaderboard(
-                spawn_history.read_leaderboard(connection, 1), 1
-            )
+        )
+        assert [row["trainer"] for row in result["trainers"]] == ["solo"]
+        assert "ghost" in caplog.text
 
 
 async def test_ranking_runs_after_the_snapshot_connection_closes(monkeypatch):

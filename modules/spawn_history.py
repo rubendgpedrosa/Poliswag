@@ -9,6 +9,7 @@ The historical odds are estimates captured from shiny_rate, not game guarantees.
 import asyncio
 import gzip
 import json
+import logging
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -18,6 +19,8 @@ import pymysql
 from modules import scan_areas
 from modules.config import Config
 from modules.shiny_roll import is_player_id, is_shiny_at, shiny_draw
+
+logger = logging.getLogger(__name__)
 
 RETENTION_HOURS = 48
 POLL_SECONDS = 30
@@ -267,7 +270,11 @@ def build_leaderboard(snapshot, hours):
     rows = []
     for trainer in trainers:
         if not is_player_id(trainer["player_id"]):
-            raise ValueError("Treinador associado sem ID de previsão válido.")
+            # One bad link must not leave everyone without a board.
+            logger.warning(
+                "Leaderboard skipped %r: no valid player ID", trainer["trainer_name"]
+            )
+            continue
         predicted = base = hundos = 0
         area_counts = {key: 0 for key in area_keys}
         species = set()
