@@ -866,10 +866,27 @@ class Scheduled(commands.Cog):
         # One pass reads Rotom once, and stops asking a phone that is silent.
         self.poliswag.account_monitor.start_pass()
         self.poliswag.device_manager.start_pass()
-        workers_status = await self.poliswag.scanner_status.get_workers_with_issues()
-        await self.poliswag.scanner_status.rename_voice_channels(workers_status)
-        await self.poliswag.device_manager.alert_if_offline()
-        await self.poliswag.device_manager.ensure_wifi()
+
+        async def status_and_recovery():
+            scanner = self.poliswag.scanner_status
+            await scanner.rename_voice_channels(
+                await scanner.get_workers_with_issues()
+            )
+
+        # None of the three may skip the others; the first failure is raised
+        # afterwards, for the runner to record.
+        errors = []
+        for check in (
+            status_and_recovery,
+            self.poliswag.device_manager.alert_if_offline,
+            self.poliswag.device_manager.ensure_wifi,
+        ):
+            try:
+                await check()
+            except Exception as error:
+                errors.append(error)
+        if errors:
+            raise errors[0]
 
     async def _update_lure_status(self):
         """Reflect the live active-lure count in the bot's Discord presence.

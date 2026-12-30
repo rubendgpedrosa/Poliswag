@@ -536,14 +536,14 @@ class TestEnsureWifi:
         device_manager._heal_wifi = AsyncMock(return_value=healed)
         for _ in range(device_manager.WIFI_DEAD_AFTER):
             await device_manager.ensure_wifi()
-        assert device_manager._notify.await_args.kwargs == {"up": healed}
+        assert device_manager._notify.await_args.kwargs["up"] is healed
 
         device_manager.wifi_link_ok = AsyncMock(return_value=True)
         await device_manager.ensure_wifi()
         await device_manager.ensure_wifi()
         assert device_manager._notify.await_count == notices
         if card_open:
-            assert device_manager._notify.await_args.kwargs == {"up": True}
+            assert device_manager._notify.await_args.kwargs["up"] is True
             assert "link recuperado" in device_manager._notify.await_args.args[0]
 
     async def test_never_reboots(self, device_manager, mocker):

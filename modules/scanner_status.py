@@ -3,14 +3,16 @@ import collections
 import datetime
 import time
 
+import aiohttp
 import discord
 
 from modules import scan_areas
 from modules.config import Config
 from modules.http_client import fetch_data
 from modules.logging_mixin import LoggingMixin
-from modules.owner_alert import notify_owner
+from modules.owner_alert import notify_owner, outbox_for
 from modules.state_store import StateFile, still_running
+from modules.utility import describe_error
 
 
 class ScannerStatus(LoggingMixin):
@@ -109,9 +111,11 @@ class ScannerStatus(LoggingMixin):
             cached = self.poliswag.get_channel(channel_id)
             if cached is not None:
                 return cached
-            return await self.poliswag.fetch_channel(channel_id)
+            return await asyncio.wait_for(
+                self.poliswag.fetch_channel(channel_id), timeout=self.RENAME_TIMEOUT
+            )
         except Exception as e:
-            self._log(f"Error fetching status channel: {e}")
+            self._log(f"Error fetching status channel: {describe_error(e)}", "WARNING")
             return None
 
     async def rename_voice_channels(self, workers_status):
@@ -185,6 +189,10 @@ class ScannerStatus(LoggingMixin):
                         self._log(f"Rate limited while updating status channel: {e}")
                     else:
                         self._log(f"Error updating status channel: {e}")
+                except (aiohttp.ClientError, OSError) as e:
+                    self._log(
+                        f"Status channel rename failed: {describe_error(e)}", "WARNING"
+                    )
 
     def _remember_map_alert(self) -> None:
         """Write the open map-down alert down (nothing while there is none)."""
@@ -262,7 +270,7 @@ class ScannerStatus(LoggingMixin):
 
                 downDevices = expectedWorkers
                 for workerManager in managers:
-                    for worker in workerManager.get("workers", []):
+                    for worker in workerManager.get("workers") or []:
                         lastData = worker.get("last_data")
                         connectionStatus = worker.get("connection_status")
 
@@ -418,15 +426,10 @@ class ScannerStatus(LoggingMixin):
                                 )
                             else:
                                 cause = "Não consegui ver o estado do telemóvel."
-                            self._map_down_discord_sent = await notify_owner(
-                                self.poliswag,
+                            await self._send_map_down(
                                 f"{lead} {max(5, silence // 60)} min.\n"
                                 f"{cause}\nEsta mensagem muda quando o mapa "
-                                "voltar a receber dados.",
-                                title="Mapa sem dados",
-                                tag="poliswag-map",
-                                incident="map",
-                                color=0xE74C3C,
+                                "voltar a receber dados."
                             )
                         except Exception as e:
                             self._log(f"Error sending map-down Discord alert: {e}")
@@ -455,6 +458,36 @@ class ScannerStatus(LoggingMixin):
             except Exception as e:
                 self._log(f"Error sending map-restored notification: {e}")
             self._map_restored_dashboard_sent = True
+        outbox = outbox_for(self.poliswag)
+        # A map-down DM still on its way is closed too: it goes first.
+        if self._map_down_discord_sent or outbox.pending("map:down"):
+            await outbox.deliver("owner", "map:restored", self._send_map_restored)
+            return
+        self.map_down_alerted = False
+
+    async def _send_map_down(self, text: str) -> None:
+        async def send():
+            try:
+                sent = await notify_owner(
+                    self.poliswag,
+                    text,
+                    title="Mapa sem dados",
+                    tag="poliswag-map",
+                    incident="map",
+                    color=0xE74C3C,
+                )
+            except Exception as e:  # nobody may be waiting for this task
+                self._log(f"Error sending map-down Discord alert: {e}")
+                return False
+            if sent:
+                self._map_down_discord_sent = True
+                self._remember_map_alert()
+            return sent
+
+        await outbox_for(self.poliswag).deliver("owner", "map:down", send)
+
+    async def _send_map_restored(self) -> bool:
+        # False here: the map-down DM never arrived, so there is none to close.
         if self._map_down_discord_sent:
             try:
                 delivered = await notify_owner(
@@ -467,11 +500,13 @@ class ScannerStatus(LoggingMixin):
                 )
             except Exception as e:
                 self._log(f"Error sending map-restored Discord alert: {e}")
-                return
+                return False
             if not delivered:
-                return
+                return False
             self._map_down_discord_sent = False
         self.map_down_alerted = False
+        self._remember_map_alert()
+        return True
 
     def _get_combined_status_indicator(self, down_total, expected_total):
         # Any missing input — Dragonite unreachable, or an active area absent
