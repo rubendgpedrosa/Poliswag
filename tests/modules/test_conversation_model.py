@@ -14,6 +14,7 @@ from modules.conversation_model import (
     INSTRUCTIONS,
     ConversationModel,
     _integer,
+    clean_history,
     validate_facts,
     validate_public_context,
     validate_snapshot,
@@ -534,3 +535,37 @@ def test_snapshot_keeps_max_battles_and_places_with_known_fields_only():
     assert kinds["places"]["items"] == [
         {"type": "gym", "name": "Sé", "lat": 39.7, "lon": -8.8, "team": "Mystic"}
     ]
+
+
+def test_replied_to_answer_survives_a_full_history():
+    history = [{"author": "a", "text": f"m{i}"} for i in range(15)]
+    history.insert(0, {"author": "Poliswag", "text": "a resposta citada"})
+    out = clean_history(history)
+    assert len(out) == 15
+    assert out[0]["text"] == "a resposta citada"
+    assert [item["text"] for item in out[1:]] == [f"m{i}" for i in range(1, 15)]
+
+
+def test_history_text_that_grows_in_nfkc_is_cut_not_dropped():
+    out = clean_history([{"author": "a", "text": "x" * 297 + "…yz"}])
+    assert out == [{"author": "a", "text": "x" * 297 + "..."}]
+
+
+def test_fallback_instructions_match_what_the_worker_sends():
+    assert "recent_channel_messages" not in INSTRUCTIONS
+    assert "author" not in INSTRUCTIONS
+    assert "não uses ferramentas" not in INSTRUCTIONS
+    assert "a única ferramenta que podes usar é a pesquisa web" in INSTRUCTIONS
+
+
+async def test_a_failed_fallback_is_logged_by_type_only(model, caplog):
+    task = asyncio.create_task(model.line("events", "eventos?"))
+    await asyncio.sleep(0)
+    (job,) = model.jobs.list(0)
+    write_json(
+        model.jobs.directory(job["id"]) / "result.json",
+        {"state": "failed", "message": "DB_PASSWORD=SECRET"},
+    )
+    assert await task is None
+    assert "Public fallback failed: ValueError" in caplog.text
+    assert "SECRET" not in caplog.text
