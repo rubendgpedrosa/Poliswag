@@ -496,6 +496,25 @@ class TestGetWeeklyEvents:
         assert len(result) == 1
         assert result[0]["name"] == "Charmander Community Day"
 
+    async def test_two_rotations_with_the_same_times_both_stay(self, em):
+        rotation = {
+            "start": "2026-12-29 10:00:00",
+            "end": "2027-01-05 10:00:00",
+            "image": "i",
+            "event_type": "raid-battles",
+            "link": "l",
+        }
+        names = [
+            "Zamazenta in 5-star Raid Battles",
+            "Maio Raid Rotation",  # generic: gives way to the specific ones
+            "Mega Venusaur in Mega Raids",
+        ]
+        em.poliswag.db.get_data_from_database.return_value = [
+            {**rotation, "name": name} for name in names
+        ]
+        result = await em.get_weekly_events()
+        assert [row["name"] for row in result] == [names[0], names[2]]
+
     async def test_empty_rows_return_empty_list(self, em):
         em.poliswag.db.get_data_from_database.return_value = []
         assert await em.get_weekly_events() == []

@@ -427,20 +427,19 @@ class EventManager:
             if row["name"] not in by_name:
                 by_name[row["name"]] = row
 
-        # Then deduplicate by (start, end, event_type), preferring specific over generic names
+        # Then per (start, end, event_type): a generic name ("October ...")
+        # gives way to the specific ones. Specific names all stay: the 5-star,
+        # Mega and Shadow rotations normally change together.
         by_slot = {}
         for row in by_name.values():
             slot_key = (str(row["start"]), str(row["end"]), row["event_type"])
-            if slot_key not in by_slot:
-                by_slot[slot_key] = row
-            else:
-                existing = by_slot[slot_key]
-                if is_generic_name(existing["name"]) and not is_generic_name(
-                    row["name"]
-                ):
-                    by_slot[slot_key] = row
+            by_slot.setdefault(slot_key, []).append(row)
 
-        return list(by_slot.values())
+        events = []
+        for slot in by_slot.values():
+            specific = [row for row in slot if not is_generic_name(row["name"])]
+            events.extend(specific or slot[:1])
+        return events
 
     def get_event_link(self, event):
         if event.get("link") and "leekduck.com" in event.get("link"):
