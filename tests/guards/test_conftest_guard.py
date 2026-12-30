@@ -19,7 +19,7 @@ from pathlib import Path
 import pymysql
 from dotenv import dotenv_values
 
-REPO_ROOT = Path(__file__).parent.parent
+REPO_ROOT = Path(__file__).parents[2]
 
 # The only ambient values a test run honours: they opt into the throwaway
 # MariaDB suites under tests/integration/.

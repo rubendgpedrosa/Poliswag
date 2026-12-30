@@ -13,7 +13,7 @@ import ast
 import inspect
 from pathlib import Path
 
-REPO = Path(__file__).parent.parent
+REPO = Path(__file__).parents[2]
 BOT_CODE = [
     REPO / "main.py",
     *sorted((REPO / "modules").glob("*.py")),
