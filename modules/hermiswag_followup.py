@@ -15,6 +15,8 @@ import json
 import time
 from datetime import datetime, timezone
 
+from modules.hermiswag_proactive import is_ignored
+
 ACTIVE_WINDOW = 15 * 60
 # Moderação: after Poliswag speaks, the whole team's messages go to its gate
 # for this long (owner, 2026-11-15: "10mins for now").
@@ -149,6 +151,7 @@ def new_since_poliswag(messages, own_id, handled, now, partner=None):
         for m in messages[last + 1 :]
         if not m.author.bot
         and getattr(m, "webhook_id", None) is None
+        and not is_ignored(m.content)
         and (partner is None or m.author.id == partner)
     ]
     if not after or any(m.id in handled for m in after):

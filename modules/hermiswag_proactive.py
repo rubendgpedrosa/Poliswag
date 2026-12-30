@@ -55,6 +55,14 @@ _QUESTION = re.compile(
 )
 
 
+_IGNORED = re.compile(r"\s*!ignore(?:\s|$)", re.I)
+
+
+def is_ignored(content):
+    """"!ignore <text>" is a note the bot must not act on."""
+    return bool(_IGNORED.match(content or ""))
+
+
 def looks_like_question(text):
     text = (text or "").strip()
     return len(text) >= 12 and bool(_QUESTION.search(text))
@@ -77,6 +85,7 @@ def candidates(messages, now, handled, own_id, people=None):
             author.bot
             or getattr(message, "webhook_id", None) is not None
             or message.id in handled
+            or is_ignored(message.content)
             or message.id in replied_to
             or not MIN_WAIT <= age <= MAX_AGE
             or any(u.id == own_id for u in getattr(message, "mentions", ()))
