@@ -451,3 +451,9 @@ async def test_ranking_runs_after_the_snapshot_connection_closes(monkeypatch):
         "metadata": {"available": True},
         "trainers": [],
     }
+
+
+def test_the_history_takes_the_same_event_rates_as_the_alerts():
+    # ShinyStore.event_odds: a hand-set rate with no end date is active.
+    sql = " ".join(spawn_history.capture_sql().split())
+    assert "r.rate >= 2 AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP())" in sql

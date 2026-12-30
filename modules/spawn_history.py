@@ -56,7 +56,8 @@ SELECT p.id, p.first_seen_timestamp, %s, %s,
 FROM {Config.DB_SCANNER_NAME}.pokemon p
 LEFT JOIN shiny_eligible_variant e ON e.pokemon_id = p.pokemon_id
   AND e.form_id = COALESCE(p.form, 0) AND e.costume_id = COALESCE(p.costume, 0)
-LEFT JOIN shiny_rate r ON r.pokemon_id = p.pokemon_id AND r.ends_at > UTC_TIMESTAMP()
+LEFT JOIN shiny_rate r ON r.pokemon_id = p.pokemon_id AND r.rate >= 2
+  AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP())
 WHERE p.first_seen_timestamp >= %s AND p.first_seen_timestamp <= %s
   AND p.updated >= %s
 ON DUPLICATE KEY UPDATE

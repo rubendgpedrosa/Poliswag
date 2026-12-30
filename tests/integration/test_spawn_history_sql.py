@@ -327,3 +327,11 @@ def test_expired_rate_falls_back_and_live_rate_is_retained(disposable):
     rows = {r["pokemon_id"]: r for r in sql("SELECT * FROM spawn_history")}
     assert rows[25]["shiny_odds"] == 25 and rows[25]["odds_source"] == "auto"
     assert rows[4]["shiny_odds"] == 512 and rows[4]["odds_source"] == "base"
+
+
+def test_a_manual_rate_without_an_end_date_is_stored(disposable):
+    add_spawn(disposable)
+    sql("INSERT INTO shiny_rate VALUES (25,25,'manual',NULL)")
+    unit(spawn_history.capture)
+    row = sql("SELECT * FROM spawn_history")[0]
+    assert (row["shiny_odds"], row["odds_source"]) == (25, "manual")
