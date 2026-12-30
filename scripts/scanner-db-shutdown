@@ -101,7 +101,8 @@ def backup(name):
                 "exec mariadb-dump -uroot --all-databases --single-transaction "
                 "--quick --routines --events --default-character-set=utf8mb4",
             ],
-            timeout=180,
+            # With the `up` timeout below, fits the unit's TimeoutStopSec=15min.
+            timeout=300,
             output=raw,
         )
         size = raw.tell()
@@ -207,7 +208,9 @@ def apply_database(name, record):
                 name,
             ],
             cwd=path.parent,
-            timeout=180,
+            # Longer than the 120 s stop above: a client killed between the
+            # removal and the start can leave the database down after reboot.
+            timeout=240,
         )
     updated = inspect(name)
     if updated["Image"] != downloaded["Id"]:

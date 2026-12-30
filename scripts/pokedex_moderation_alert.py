@@ -3,6 +3,7 @@
 The existing validation-alert timer invokes this moderation-channel notifier.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -58,16 +59,30 @@ def notify_pending(rows, state_path, send, base_url, enrich=None):
         for row in rows
     ]
     sent = [key for key in previous if key in current]
-    count = 0
-    for row, key in zip(rows, current):
+    return _deliver(
+        rows, current, sent, state_path, send, request_payload, base_url, enrich
+    )
+
+
+def _deliver(rows, keys, sent, state_path, send, payload, base_url, enrich):
+    count, failed = 0, []
+    for row, key in zip(rows, keys):
         if key in sent:
             continue
-        send(request_payload(enrich(row) if enrich else row, base_url))
+        try:
+            send(payload(enrich(row) if enrich else row, base_url))
+        except Exception as error:
+            # One message Discord always rejects must not hold back the rest.
+            print(f"Notification not delivered: {type(error).__name__}: {error}")
+            failed.append(error)
+            continue
         sent.append(key)
         # A later failure must not cause successful messages to repeat.
         _save(state_path, sent)
         count += 1
     _save(state_path, sent)
+    if failed:
+        raise failed[0]
     return count
 
 
@@ -82,16 +97,9 @@ def notify_failures(rows, state_path, send, base_url, enrich=None):
         for row in rows
     ]
     sent = [key for key in previous if key in current]
-    count = 0
-    for row, key in zip(rows, current):
-        if key in sent:
-            continue
-        send(failure_payload(enrich(row) if enrich else row, base_url))
-        sent.append(key)
-        _save(state_path, sent)
-        count += 1
-    _save(state_path, sent)
-    return count
+    return _deliver(
+        rows, current, sent, state_path, send, failure_payload, base_url, enrich
+    )
 
 
 def discord_get(path, token):
@@ -146,6 +154,20 @@ def member_enricher(channel_id, token):
 
 
 def main():
+    # The unit's timeout kills only the `docker exec` client, so a slow run can
+    # still be alive when the timer starts the next one.
+    lock_path = STATE.with_suffix(".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another moderation notification run is active; skipping")
+            return
+        _notify_all()
+
+
+def _notify_all():
     from modules.config import Config
     from modules.database_connector import connect
 

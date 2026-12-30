@@ -36,6 +36,8 @@ BindPaths=/root/Poliswag/logs/agent-jobs
 BindPaths=/root/.claude /root/.codex /root/.cache
 BindPaths=-/root/.claude.json
 InaccessiblePaths=/root/Poliswag/.env /var/run/docker.sock
+# The bot's own state; the worker never reads it.
+InaccessiblePaths=-/root/Poliswag/state
 # Container volumes and layers hold database files and other stacks' secrets.
 InaccessiblePaths=-/var/lib/docker -/var/lib/containerd -/opt -/etc/shadow -/etc/gshadow
 

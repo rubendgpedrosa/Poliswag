@@ -20,7 +20,7 @@ if [ "$1" = inspect ]; then
   esac
   exit 0
 fi
-[ "$1" = restart ] && echo "restart $2" >> "$FAKE_CALLS"
+[ "$1" = restart ] && echo "restart $2" >> "$FAKE_CALLS" && exit "${FAKE_RESTART_EXIT:-0}"
 exit 0
 """
 FAKE_LOGGER = '#!/usr/bin/env bash\necho "log $*" >> "$FAKE_CALLS"\n'
@@ -53,6 +53,7 @@ def run(tmp_path):
         running="true",
         container="abc123",
         notify_exit=0,
+        restart_exit=0,
     ):
         now = time.time()
         if beat_ago is not None:
@@ -72,6 +73,7 @@ def run(tmp_path):
                 "%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - started_ago)
             ),
             "FAKE_NOTIFY_EXIT": str(notify_exit),
+            "FAKE_RESTART_EXIT": str(restart_exit),
         }
         done = subprocess.run(
             ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30
@@ -107,6 +109,12 @@ class TestHang:
         calls = run(started_ago=3600, beat_ago=700, notify_exit=1)
         assert "restart poliswag" in calls
         assert any("could not alert the owner" in line for line in calls)
+
+    def test_a_failed_restart_is_not_reported_as_a_restart(self, run):
+        calls = run(started_ago=3600, beat_ago=700, restart_exit=1)
+        alert = next(line for line in calls if line.startswith("alert "))
+        assert "não conseguiu reiniciá-lo" in alert
+        assert "foi reiniciado" not in alert and "Poliswag reiniciado" not in alert
 
 
 class TestCrashLoop:

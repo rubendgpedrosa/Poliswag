@@ -430,6 +430,55 @@ class StagingTests(unittest.TestCase):
                     )
                 )
 
+    def test_run_that_stops_early_tells_the_owner(self):
+        with patch.object(
+            updater, "save_overrides", side_effect=RuntimeError("compose failed")
+        ):
+            result, operations = self.main_with_registry(["--notify"])
+        self.assertEqual(result, 1)
+        notice = next(cmd for cmd in operations if cmd[0] == "/usr/bin/python3")
+        self.assertIn("RuntimeError: compose failed", notice[2])
+
+    def test_early_stop_with_failed_dm_still_exits_with_an_error(self):
+        with patch.object(updater, "save_overrides", side_effect=OSError("disk full")):
+            result, _ = self.main_with_registry(["--notify"], failing_notification=True)
+        self.assertEqual(result, 1)
+
+    def test_stack_without_staged_images_is_not_validated(self):
+        with patch.object(updater, "STATE_DIR", self.state_dir), patch.object(
+            updater, "RECOVERY_OVERRIDE", self.state_dir / "recovery.staged.json"
+        ), patch.object(updater, "compose") as compose:
+            updater.save_overrides({})
+        compose.assert_not_called()
+        self.assertEqual(
+            json.loads((self.state_dir / "tileserver.staged.json").read_text()),
+            {"services": {}},
+        )
+
+    def test_record_of_a_removed_service_is_dropped(self):
+        lork = {
+            "compose": str(updater.STACK),
+            "service": "lork",
+            "candidate": "x/lork:main@sha256:" + "1" * 64,
+            "version": "main",
+            "digest": "sha256:" + "1" * 64,
+            "pending": True,
+            "downloaded": True,
+        }
+        result, operations = self.main_with_registry(
+            ["--notify"],
+            state={"services": {"lork": lork}},
+            remote_digest=self.before["Image"],
+        )
+        self.assertEqual(result, 0)
+        self.assertFalse(any(cmd[0] == "/usr/bin/python3" for cmd in operations))
+        state = json.loads((self.state_dir / "state.json").read_text())
+        self.assertEqual(set(state["services"]), {"golbat"})
+        self.assertEqual(
+            json.loads((self.state_dir / "unonwhash.staged.json").read_text()),
+            {"services": {}},
+        )
+
     def test_docker_mutation_guard_rejects_restart_and_deploy(self):
         for operation in ("up", "down", "restart", "stop", "start"):
             with self.subTest(operation=operation), self.assertRaises(ValueError):

@@ -460,3 +460,28 @@ def test_map_data_probe_is_left_to_the_map_alert(tmp_path):
     sent = []
     assert relay.process_alerts(body, send=sent.append, state_path=tmp_path / "s") == 0
     assert sent == []
+
+
+def test_a_check_that_never_resolved_does_not_keep_the_incident_open(tmp_path):
+    sent, edits = [], []
+
+    def send(body):
+        sent.append(body)
+        return {"channel": "dm", "id": str(len(sent))}
+
+    def run(status, fingerprint, days):
+        return relay.process_alerts(
+            payload(status, fingerprint=fingerprint),
+            send=send,
+            edit=lambda message, body: edits.append(body),
+            state_path=tmp_path / "state",
+            now=days * 86400,
+        )
+
+    run("firing", "lost", 1)  # its "resolved" never arrives
+    assert run("firing", "new", 91) == 1
+    assert len(sent) == 2 and edits == []
+    assert "**Verificações:** 1" in sent[-1]["description"]
+    run("resolved", "new", 92)
+    run("firing", "third", 121)
+    assert len(sent) == 3 and len(edits) == 1

@@ -64,3 +64,12 @@ def test_discord_failure_propagates_without_ha_fallback(routes, mocker):
         notify_owner.main()
     env.assert_not_called()
     http.assert_not_called()
+
+
+def test_bad_endpoint_falls_back_without_printing_the_webhook(routes, mocker, capsys):
+    env, _, dm = routes
+    env.return_value = {"OWNER_ALERT_ENDPOINT": "ha.local/api/webhook/SECRETID"}
+    mocker.patch.object(notify_owner.sys, "argv", ["notify", "backup"])
+    notify_owner.main()
+    dm.assert_called_once()
+    assert "SECRETID" not in capsys.readouterr().err
