@@ -560,9 +560,12 @@ class StatusMessage:
             self.cog.log_failure("progress card", error)
 
     async def _pause(self, seconds):
+        # Not wait_for: on 3.11 it can swallow the cancel from finish() when
+        # kick() set the event just before, and the card then never stops.
         try:
-            await asyncio.wait_for(self._wake.wait(), seconds)
-        except asyncio.TimeoutError:
+            async with asyncio.timeout(seconds):
+                await self._wake.wait()
+        except TimeoutError:
             pass
         self._wake.clear()
 

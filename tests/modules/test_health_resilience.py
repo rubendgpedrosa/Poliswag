@@ -33,6 +33,7 @@ class Ladder:
 
     def __init__(self, mocker):
         self.now = 1_000_000.0
+        self.data_stale = True
         self.accounts = {"in_use": 0}
         self.devices = {"devices": [{"worker_in_use_count": 0}]}
         mocker.patch.object(Config, "IS_PRODUCTION", True)
@@ -56,7 +57,7 @@ class Ladder:
 
     async def run(self, minutes, all_red, workers):
         for _ in range(minutes + 1):
-            await self.sr.observe(all_red, workers)
+            await self.sr.observe(all_red, workers, data_stale=self.data_stale)
             self.now += 60
 
     def deferred_notices(self):
@@ -109,6 +110,37 @@ async def test_sessions_stay_protected(mocker, accounts, devices, workers):
     ladder.recreate.assert_not_awaited()
     ladder.sr.poliswag.device_manager.restart_scanner_apps.assert_not_awaited()
     assert len(ladder.deferred_notices()) == 1
+
+
+@pytest.mark.parametrize(
+    ("accounts", "devices", "all_red", "workers"),
+    [
+        # Both APIs unreadable to the bot.
+        (None, None, None, None),
+        (None, {"devices": []}, None, 0),
+        # A count left over while Pokemon still arrive.
+        ({"in_use": 2}, {"devices": []}, True, 0),
+    ],
+)
+async def test_nothing_restarts_while_pokemon_still_arrive(
+    mocker, accounts, devices, all_red, workers
+):
+    ladder = Ladder(mocker)
+    ladder.accounts, ladder.devices = accounts, devices
+    ladder.data_stale = False
+    await ladder.run(120, all_red, workers)
+    ladder.recreate.assert_not_awaited()
+
+
+async def test_the_silence_clock_starts_again_after_a_restart(mocker):
+    before = Ladder(mocker)
+    before.accounts = None
+    await before.run(10, None, 1)
+    after = Ladder(mocker)
+    after.accounts = None
+    after.now = before.now + 20 * 60
+    await after.run(1, None, 1)
+    after.recreate.assert_not_awaited()
 
 
 async def test_stale_in_use_stops_blocking_after_half_an_hour(mocker):

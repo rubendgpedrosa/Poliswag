@@ -164,7 +164,12 @@ class ScannerStatus(LoggingMixin):
         # "restart the phone", "recreate the stack" or "just wait".
         all_red: bool | None = None if indicator is None else indicator == "🔴"
         workers = await self.poliswag.account_monitor.connected_worker_count()
-        await self.poliswag.stack_recovery.observe(all_red, workers)
+        await self.poliswag.stack_recovery.observe(
+            all_red,
+            workers,
+            data_stale=seconds_since_pokemon is not None
+            and seconds_since_pokemon >= self.STALE_POKEMON_THRESHOLD,
+        )
 
         status = self.get_status_message(down_total, expected_total, device_connected)
         if self.should_update_channel(status) and self._rename_budget_available():

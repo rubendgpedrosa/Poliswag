@@ -1,5 +1,5 @@
 import time
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 
@@ -804,8 +804,7 @@ class TestRenameVoiceChannels:
         self._patch_fresh(scanner_status, mocker, seconds_ago=1, device_connected=True)
         await scanner_status.rename_voice_channels(_ws(7, 1))
         scanner_status.poliswag.stack_recovery.observe.assert_awaited_once_with(
-            True, 16
-        )
+            True, 16, data_stale=ANY)
 
     async def test_device_down_all_red_still_feeds_stack_recovery(
         self, scanner_status, mocker
@@ -815,8 +814,7 @@ class TestRenameVoiceChannels:
         self._patch_fresh(scanner_status, mocker, seconds_ago=1, device_connected=False)
         await scanner_status.rename_voice_channels(_ws(7, 1))
         scanner_status.poliswag.stack_recovery.observe.assert_awaited_once_with(
-            True, 16
-        )
+            True, 16, data_stale=ANY)
 
     async def test_rotom_worker_count_reaches_stack_recovery(
         self, scanner_status, mocker
@@ -830,16 +828,14 @@ class TestRenameVoiceChannels:
         )
         await scanner_status.rename_voice_channels(_ws(0, 0))
         scanner_status.poliswag.stack_recovery.observe.assert_awaited_once_with(
-            False, 0
-        )
+            False, 0, data_stale=ANY)
 
     async def test_partial_down_is_not_all_red(self, scanner_status, mocker):
         # 4/8 down — the map is still being scanned → 🟢, no recovery trigger.
         self._patch_fresh(scanner_status, mocker, seconds_ago=1, device_connected=True)
         await scanner_status.rename_voice_channels(_ws(4, 0))
         scanner_status.poliswag.stack_recovery.observe.assert_awaited_once_with(
-            False, 16
-        )
+            False, 16, data_stale=ANY)
 
     async def test_partial_down_keeps_channel_green(self, scanner_status, mocker):
         # The status channel is only renamed when the map stops scanning
@@ -880,8 +876,7 @@ class TestRenameVoiceChannels:
         assert scanner_status.channelStatusName == "STATUS: ❌"
         is_connected.assert_not_called()
         scanner_status.poliswag.stack_recovery.observe.assert_awaited_once_with(
-            None, 16
-        )
+            None, 16, data_stale=ANY)
 
     async def test_rate_limit_is_logged_not_raised(self, scanner_status, mocker):
         import discord

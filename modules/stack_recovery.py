@@ -96,6 +96,9 @@ class StackRecovery(LoggingMixin):
         # Since when each service gave no answer / rotom-ng had no worker.
         self._silent_since: dict[str, float] = {}
         self._no_workers_since: float | None = None
+        # Only True while no Pokemon reach the database: the timed exceptions
+        # below never restart a map that is still scanning.
+        self._data_stale = False
         self._dead_services: list[str] = []
         self._unreadable = False
         self._game_update_reason = ""
@@ -119,8 +122,6 @@ class StackRecovery(LoggingMixin):
                 saved.get("game_update_owner_told", self._game_update_announced)
             )
             self._game_update_reason = str(saved.get("game_update_reason") or "")
-            self._silent_since = dict(saved.get("silent_since") or {})
-            self._no_workers_since = saved.get("no_workers_since")
 
     def _remember(self) -> None:
         """Write the episode down (nothing while the map scans)."""
@@ -136,8 +137,6 @@ class StackRecovery(LoggingMixin):
                 "game_update_announced": self._game_update_announced,
                 "game_update_owner_told": self._game_update_owner_told,
                 "game_update_reason": self._game_update_reason,
-                "silent_since": self._silent_since,
-                "no_workers_since": self._no_workers_since,
                 "seen_at": time.time(),
             }
         )
@@ -145,13 +144,20 @@ class StackRecovery(LoggingMixin):
     async def get_auto_recreate_enabled(self) -> bool:
         return await self._auto_recreate_setting.get()
 
-    async def observe(self, all_red: bool | None, workers: int | None) -> bool:
+    async def observe(
+        self,
+        all_red: bool | None,
+        workers: int | None,
+        data_stale: bool = False,
+    ) -> bool:
         """Advance the recovery ladder one tick.
 
         ``all_red`` is Dragonite's view (every worker down; None when it
         didn't answer), ``workers`` the phone's workers in rotom-ng (None when
-        it didn't answer). Returns True when a rung ran and succeeded.
+        it didn't answer). ``data_stale`` says no Pokemon reach the database.
+        Returns True when a rung ran and succeeded.
         """
+        self._data_stale = data_stale
         try:
             return await self._observe(all_red, workers)
         finally:
@@ -340,7 +346,11 @@ class StackRecovery(LoggingMixin):
                 if count == 0 or phone_only:
                     return True
                 since = self._no_workers_since
-                if since is not None and time.time() - since >= self.STALE_USE_AFTER:
+                if (
+                    self._data_stale
+                    and since is not None
+                    and time.time() - since >= self.STALE_USE_AFTER
+                ):
                     self._log(
                         f"Ignoring {count} account(s) in use: no worker in rotom-ng "
                         f"for {int((time.time() - since) // 60)} min",
@@ -378,7 +388,12 @@ class StackRecovery(LoggingMixin):
         return False
 
     def _dead_for_long(self, accounts, devices) -> list[str]:
-        """The services that gave no answer now nor for DEAD_AFTER before."""
+        """The services that gave no answer now nor for DEAD_AFTER before.
+
+        None while Pokemon still arrive (or their age is unknown): an API the
+        bot cannot read is not a dead scanner."""
+        if not self._data_stale:
+            return []
         now = time.time()
         return [
             service

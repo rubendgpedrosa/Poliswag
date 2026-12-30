@@ -871,3 +871,20 @@ async def test_unload_cancels_recovery(cog):
     cog.recovery = MagicMock()
     cog.cog_unload()
     cog.recovery.cancel.assert_called_once()
+
+
+async def test_finish_is_not_lost_when_the_card_was_just_kicked():
+    ctx, sent = MagicMock(), MagicMock()
+    sent.edit, sent.delete = AsyncMock(), AsyncMock()
+    ctx.reply = AsyncMock(return_value=sent)
+    status = StatusMessage(MagicMock(), ctx, RunProgress())
+    status.start()
+    await asyncio.sleep(0.05)
+    status.kick()
+    await asyncio.sleep(0)
+    finishing = asyncio.create_task(status.finish("completed", remove=True))
+    done, _ = await asyncio.wait([finishing], timeout=1)
+    if not done:
+        status._task.cancel()
+        await finishing
+    assert done, "finish() hung"
