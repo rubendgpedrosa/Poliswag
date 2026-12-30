@@ -5,6 +5,7 @@ import re
 import time
 from collections import deque
 
+import aiohttp
 import discord
 from discord.ext import commands
 
@@ -36,6 +37,20 @@ class Hermes(commands.Cog):
             runs_dir=Config.HERMES_RUNS_DIR,
         )
         self.live = set()
+        self.recovery = None
+
+    def cog_unload(self):
+        if self.recovery is not None:
+            self.recovery.cancel()
+
+    def log_failure(self, what, error):
+        """Type only: never prompts, credentials or transport details."""
+        try:
+            self.poliswag.utility.log_to_file(
+                f"{self.NAME} {what} failed: {type(error).__name__}", "ERROR"
+            )
+        except Exception:
+            pass
 
     def status_for(self, run_id):
         """The live status card of this owner turn's run, if it is still open."""
@@ -111,6 +126,7 @@ class Hermes(commands.Cog):
             verb=self.CARD_VERB,
         )
         status = StatusMessage(self, ctx, progress)
+        status.text = text
         status.start()
         run_id = None
         outcome = "❌"
@@ -145,16 +161,22 @@ class Hermes(commands.Cog):
         except asyncio.CancelledError:
             await status.finish("unavailable")
             raise
-        except Exception:
+        except Exception as error:
             # Do not publish or log prompts, credentials, or transport errors.
+            self.log_failure("turn", error)
             reply = _UNAVAILABLE.format(name=self.NAME)
         outcome = {"✅": "completed", "⚠️": "partial"}.get(outcome, "unavailable")
         # One message per turn (owner, 2026-11-15): the answer goes out in the
         # agent's colour with the card's summary as its footer, and the live
         # card is then deleted. If the answer can't be sent, the card stays
         # and shows the outcome as before.
-        delivered = await self.respond(ctx, reply, footer=progress.summary(outcome))
-        await status.finish(outcome, remove=delivered)
+        delivered = False
+        try:
+            delivered = await self.respond(
+                ctx, reply, footer=progress.summary(outcome)
+            )
+        finally:
+            await status.finish(outcome, remove=delivered)
         if run_id is not None and delivered:
             self.client.forget(run_id)
         return True
@@ -166,18 +188,59 @@ class Hermes(commands.Cog):
         except Exception:
             pass
         try:
-            await self.client.recover_pending(self._deliver_recovered)
-        except Exception:
+            await self.client.recover_pending(
+                self._deliver_recovered,
+                on_running=self._recovered_card,
+                on_dropped=self._report_dropped,
+            )
+        except Exception as error:
             # Recovery must never take down the bot loop.
-            pass
+            self.log_failure("recovery", error)
 
-    async def _deliver_recovered(self, channel_id, text):
+    async def _channel(self, channel_id):
         channel = self.poliswag.get_channel(channel_id)
         if channel is None:
             try:
                 channel = await self.poliswag.fetch_channel(channel_id)
-            except (discord.HTTPException, discord.NotFound):
-                return False
+            except Exception as error:
+                self.log_failure("channel lookup", error)
+        return channel
+
+    async def _recovered_card(self, channel_id, run_id):
+        """A live card (stop, redirect, busy) for a run that outlived a restart."""
+        channel = await self._channel(channel_id)
+        if channel is None:
+            return None
+        progress = RunProgress(
+            name=self.NAME,
+            request="A recuperar a tarefa iniciada antes do reinício",
+            colour=self.CARD_COLOUR,
+            verb=self.CARD_VERB,
+        )
+        progress.apply({"event": "run.admitted", "run_id": run_id})
+        status = StatusMessage(self, _RecoveredContext(channel), progress)
+        status.start()
+
+        async def close(delivered):
+            outcome = "completed" if delivered else "unavailable"
+            await status.finish(outcome, remove=delivered)
+
+        return progress.apply, close
+
+    async def _report_dropped(self, channel_id):
+        channel = await self._channel(channel_id)
+        if channel is not None:
+            await send_segments(
+                channel.send,
+                "⚠️ Um pedido anterior ao reinício é demasiado antigo para "
+                "recuperar. Verifica o estado antes de o repetires.",
+                colour=self.CARD_COLOUR,
+            )
+
+    async def _deliver_recovered(self, channel_id, text):
+        channel = await self._channel(channel_id)
+        if channel is None:
+            return False
         return await send_segments(
             channel.send,
             "Resultado recuperado após reinício do Poliswag.\n\n" + text,
@@ -197,6 +260,8 @@ class Hermes(commands.Cog):
             color=Config.EMBED_COLOR,
         )
         embed.set_footer(text="Uma autorização vale apenas para esta ação.")
+        if progress is not None:
+            progress.approval_view = view
         try:
             view.message = await ctx.reply(
                 embed=embed,
@@ -209,6 +274,7 @@ class Hermes(commands.Cog):
         finally:
             if progress is not None:
                 progress.awaiting_approval = False
+                progress.approval_view = None
                 progress.record_approval(view.choice, approval)
             view.stop()
             await view.finish()
@@ -282,6 +348,7 @@ class RunProgress:
         self.guidance = ""
         self.approvals = 0
         self.awaiting_approval = False
+        self.approval_view = None
         self.dirty = True
 
     def apply(self, event):
@@ -433,6 +500,16 @@ class RunProgress:
         return embed
 
 
+class _RecoveredContext:
+    """What a status card needs when there is no request message to reply to."""
+
+    def __init__(self, channel):
+        self.channel = channel
+
+    async def reply(self, *, mention_author=False, **kwargs):
+        return await self.channel.send(**kwargs)
+
+
 class StatusMessage:
     """One live, edited embed per owner turn, plus a typing indicator."""
 
@@ -442,6 +519,8 @@ class StatusMessage:
     REFRESH = 4
 
     def __init__(self, cog, ctx, progress):
+        # The request without its prefix, for "send to the current task".
+        self.text = None
         self.cog = cog
         self.ctx = ctx
         self.progress = progress
@@ -461,15 +540,25 @@ class StatusMessage:
         try:
             async with self.ctx.channel.typing():
                 await self._pause(self.FIRST_DELAY)
+                failed = False
                 while True:
                     if self.progress.dirty or self.progress.current:
-                        await self._render()
+                        try:
+                            await self._render()
+                        except discord.NotFound:
+                            return
+                        except Exception as error:
+                            # A passing Discord error: try again at the next tick.
+                            self.progress.dirty = True
+                            if not failed:
+                                self.cog.log_failure("progress card", error)
+                            failed = True
                     await self._pause(self.REFRESH)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as error:
             # Feedback is best effort; the turn itself continues regardless.
-            pass
+            self.cog.log_failure("progress card", error)
 
     async def _pause(self, seconds):
         try:
@@ -522,8 +611,8 @@ class StatusMessage:
                 view=None,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-        except discord.HTTPException:
-            pass
+        except Exception as error:
+            self.cog.log_failure("card update", error)
 
     async def stop_run(self):
         run_id = self.progress.run_id
@@ -531,6 +620,8 @@ class StatusMessage:
             return False
         self.progress.status = "stopping"
         self.progress.dirty = True
+        if self.progress.approval_view is not None:
+            self.progress.approval_view.stop()
         return True
 
     async def steer(self, text):
@@ -602,7 +693,7 @@ class ProgressView(discord.ui.View):
         if self.status.progress.status == "queued":
             # The queued request itself becomes guidance for the active run.
             await interaction.response.defer()
-            if not await self.status.steer(self.status.ctx.message.content):
+            if not await self.status.steer(self.status.text):
                 await interaction.followup.send(
                     "A tarefa atual não aceitou a instrução; o pedido volta à fila.",
                     ephemeral=True,
@@ -738,11 +829,16 @@ async def send_segments(
                 "embed": embed,
             }
             if index == 0 and first_reply is not None:
-                await first_reply(mention_author=False, **kwargs)
-            else:
-                await send(silent=index > 0, **kwargs)
+                try:
+                    await first_reply(mention_author=False, **kwargs)
+                    continue
+                except discord.HTTPException as error:
+                    # The request was deleted: answer without replying to it.
+                    if error.status not in (400, 404):
+                        raise
+            await send(silent=index > 0, **kwargs)
         return True
-    except discord.HTTPException:
+    except (discord.HTTPException, aiohttp.ClientError, OSError, asyncio.TimeoutError):
         return False
 
 
@@ -775,20 +871,35 @@ def _hide_credentials(text):
     return _LONG_TEXT.sub(mask, text)
 
 
+# Two parts of this size, plus labels, fit one embed.
+_APPROVAL_PART = 1800
+
+
+def _mark_cut(text):
+    """Never cut silently: keep both ends and say how much is missing."""
+    if len(text) <= _APPROVAL_PART:
+        return text
+    head, tail = 1100, 500
+    return (
+        f"{text[:head]}\n\n**✂️ CORTADO: faltam {len(text) - head - tail} caracteres. "
+        f"Recusa se precisares de ver tudo.**\n\n{text[-tail:]}"
+    )
+
+
 def approval_details(approval):
     details = []
     for label, key in (("Ação", "description"), ("Comando", "command")):
         value = approval.get(key)
         if isinstance(value, str) and value.strip():
-            value = _hide_credentials(value) if len(value) <= 1800 else None
+            value = _hide_credentials(value)
             if value is None:
                 details.append(
                     f"**{label}:** detalhes ocultados por poderem conter credenciais."
                 )
             else:
                 safe = discord.utils.escape_markdown(value).replace("@", "＠")
-                details.append(f"**{label}:** {safe}")
-    return "\n\n".join(details)[:3800] or "Ação administrativa pendente no Hermes."
+                details.append(f"**{label}:** {_mark_cut(safe)}")
+    return "\n\n".join(details) or "Ação administrativa pendente no Hermes."
 
 
 class ApprovalView(discord.ui.View):
@@ -867,4 +978,4 @@ class ApprovalView(discord.ui.View):
 async def setup(poliswag):
     cog = Hermes(poliswag)
     await poliswag.add_cog(cog)
-    poliswag.loop.create_task(cog.recover_pending())
+    cog.recovery = poliswag.loop.create_task(cog.recover_pending())

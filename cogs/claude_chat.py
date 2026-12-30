@@ -30,6 +30,7 @@ class ClaudeChat(Hermes):
             runs_dir=Config.CLAUDE_RUNS_DIR,
         )
         self.live = set()
+        self.recovery = None
 
     async def handle(self, ctx, text, steer_only=False):
         if isinstance(text, str) and not text.strip() and ctx.guild is None:
@@ -67,4 +68,4 @@ class ClaudeChat(Hermes):
 async def setup(poliswag):
     cog = ClaudeChat(poliswag)
     await poliswag.add_cog(cog)
-    poliswag.loop.create_task(cog.recover_pending())
+    cog.recovery = poliswag.loop.create_task(cog.recover_pending())

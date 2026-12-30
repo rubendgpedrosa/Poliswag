@@ -1,10 +1,17 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
 import discord
 import pytest
 
-from cogs.hermes import ApprovalView, Hermes, approval_details
+from cogs.hermes import (
+    ApprovalView,
+    Hermes,
+    RunProgress,
+    StatusMessage,
+    approval_details,
+)
 from modules.config import Config
 
 
@@ -102,7 +109,10 @@ async def test_error_never_exposes_exception_or_falls_back(cog):
     await cog.handle(ctx, "hello")
     assert "SECRET" not in texto(ctx.reply.call_args)
     cog.poliswag.get_cog.assert_not_called()
-    cog.poliswag.utility.log_to_file.assert_not_called()
+    # Only the exception type reaches the log.
+    cog.poliswag.utility.log_to_file.assert_called_once_with(
+        "Hermes turn failed: RuntimeError", "ERROR"
+    )
 
 
 @pytest.mark.parametrize(
@@ -751,3 +761,113 @@ async def test_busy_reflects_open_turns(cog):
     assert not cog.busy()
     _running_status(cog)
     assert cog.busy()
+
+
+def _http_error(status):
+    return discord.HTTPException(MagicMock(status=status, reason="x"), "x")
+
+
+async def test_network_error_while_answering_closes_the_turn(cog):
+    ctx = context(dm=True)
+    ctx.reply.side_effect = aiohttp.ClientConnectionError()
+    cog.client.forget = MagicMock()
+    assert await cog.handle(ctx, "+ x")
+    assert not cog.live and not cog.busy()
+    cog.client.forget.assert_not_called()
+
+
+async def test_unexpected_send_error_still_closes_the_card(cog):
+    ctx = context(dm=True)
+    cog.respond = AsyncMock(side_effect=RuntimeError())
+    with pytest.raises(RuntimeError):
+        await cog.handle(ctx, "+ x")
+    assert not cog.live
+
+
+async def test_answer_is_sent_when_the_request_was_deleted(cog):
+    ctx = context(dm=True)
+    ctx.reply.side_effect = _http_error(400)
+    assert await cog.respond(ctx, "Feito")
+    assert texto(ctx.channel.send.await_args) == "Feito"
+
+
+async def test_card_survives_a_passing_edit_error(cog, monkeypatch):
+    monkeypatch.setattr(StatusMessage, "REFRESH", 0.01)
+    ctx = context(dm=True)
+    card = MagicMock()
+    card.edit = AsyncMock(side_effect=[_http_error(500)] + [None] * 100)
+    ctx.reply = AsyncMock(return_value=card)
+    progress = RunProgress()
+    status = StatusMessage(cog, ctx, progress)
+    status.start()
+    await asyncio.sleep(0.03)
+    progress.dirty = True
+    await asyncio.sleep(0.05)
+    assert card.edit.await_count >= 2
+    await status.finish("completed")
+
+
+async def test_stopping_closes_the_open_approval(cog):
+    ctx = context(dm=True)
+    status = StatusMessage(cog, ctx, RunProgress())
+    status.progress.run_id = "r"
+    status.progress.approval_view = view = MagicMock()
+    cog.client.stop = AsyncMock(return_value=True)
+    assert await status.stop_run()
+    view.stop.assert_called_once()
+
+
+async def test_send_to_current_task_uses_the_text_without_prefix(cog):
+    ctx = context(dm=True)
+    ctx.message.content = "+ também o X"
+    cog.client._pending = 1
+    cog.client.active_run = "run-1"
+    cog.client.steer = AsyncMock(return_value=True)
+
+    async def wait_in_queue(*args, **kwargs):
+        await asyncio.sleep(9)
+
+    cog.client.reply = AsyncMock(side_effect=wait_in_queue)
+    task = asyncio.ensure_future(cog.handle(ctx, ctx.message.content))
+    await asyncio.sleep(0.01)
+    interaction = MagicMock(guild=None, channel_id=456, user=ctx.author)
+    interaction.response.defer = AsyncMock()
+    status = next(iter(cog.live))
+    for _ in range(100):
+        if status.view is not None:
+            break
+        await asyncio.sleep(0.01)
+    await status.view.steer_button.callback(interaction)
+    assert await task
+    cog.client.steer.assert_awaited_once_with("run-1", "também o X")
+
+
+@pytest.mark.parametrize("size", [1500, 5000])
+def test_long_approval_is_never_cut_silently(size):
+    text = approval_details(
+        {"description": "|" * size, "command": "|" * size + " ; rm -rf /END"}
+    )
+    assert len(text) <= 4096
+    assert "CORTADO" in text and text.endswith("/END")
+
+
+async def test_recovered_run_is_busy_and_has_a_card(cog):
+    channel = MagicMock()
+    card = MagicMock()
+    card.edit = AsyncMock()
+    card.delete = AsyncMock()
+    channel.send = AsyncMock(return_value=card)
+    cog.poliswag.get_channel.return_value = channel
+    on_event, close = await cog._recovered_card(456, "old")
+    await asyncio.sleep(0.01)
+    assert cog.busy() and cog.status_for("old") is not None
+    assert channel.send.await_args.kwargs["view"] is not None
+    await close(True)
+    assert not cog.busy()
+    card.delete.assert_awaited_once()
+
+
+async def test_unload_cancels_recovery(cog):
+    cog.recovery = MagicMock()
+    cog.cog_unload()
+    cog.recovery.cancel.assert_called_once()
