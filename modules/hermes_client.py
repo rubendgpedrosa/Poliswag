@@ -19,6 +19,18 @@ class HermesBusy(HermesUnavailable):
     """The bounded owner conversation queue is full."""
 
 
+class _Transient(HermesUnavailable):
+    """A connection failure or 5xx: the next request may well succeed."""
+
+
+_TERMINAL = ("completed", "failed", "cancelled", "interrupted")
+# A stopped or failed run can end without any output; it is over all the same.
+_NO_OUTPUT = {
+    "failed": "⚠️ A tarefa falhou sem resposta.",
+    "cancelled": "⚠️ A tarefa foi parada sem resposta.",
+    "interrupted": "⚠️ A tarefa foi interrompida sem resposta.",
+}
+
 _INSTRUCTIONS = (
     "Responde em português europeu e explica decisões relevantes com clareza. "
     "Esta mensagem privada vem do dono autenticado do Poliswag. És o seu "
@@ -41,6 +53,10 @@ class HermesClient:
     # Long repairs are normal; the owner sees elapsed time and can stop the run.
     RUN_TIMEOUT = 7200
     APPROVAL_TIMEOUT = 280
+    APPROVAL_POSTS = 5
+    # A Hermes or bridge restart must not end a turn whose run is still going.
+    OUTAGE_TOLERANCE = 300
+    OUTAGE_BACKOFF = 15
     # A pending record this old cannot still be running: drop it during recovery
     # so stale entries never accumulate without bound.
     MAX_RECORD_AGE = 10800
@@ -75,6 +91,13 @@ class HermesClient:
     def _persist(self, run_id, channel_id, message_id):
         if not self.runs_dir or channel_id is None:
             return
+        try:
+            self._write_record(run_id, channel_id, message_id)
+        except OSError:
+            # The run is already admitted: follow it, even without a record.
+            pass
+
+    def _write_record(self, run_id, channel_id, message_id):
         directory = Path(self.runs_dir)
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         record = {
@@ -208,6 +231,8 @@ class HermesClient:
                     timeout=aiohttp.ClientTimeout(total=60 if method == "POST" else 30),
                 ) as response:
                     # Do not read or retain error bodies (which may contain secrets).
+                    if response.status >= 500:
+                        raise _Transient()
                     if response.status not in (200, 202):
                         raise HermesUnavailable()
                     data = await response.json()
@@ -216,7 +241,7 @@ class HermesClient:
                     return data
             except (aiohttp.ClientError, asyncio.TimeoutError):
                 if attempt == retries:
-                    raise HermesUnavailable() from None
+                    raise _Transient() from None
                 await asyncio.sleep(self.POLL_INTERVAL)
             except (ValueError, TypeError):
                 raise HermesUnavailable() from None
@@ -301,19 +326,46 @@ class HermesClient:
                     failures += 1
                     await asyncio.sleep(self.POLL_INTERVAL * failures)
 
-    async def _poll(self, session, run_id, approval_callback, deadline, emit=None):
+    async def _poll(
+        self, session, run_id, approval_callback, deadline, emit=None, on_running=None
+    ):
         emit = emit or _safe_emitter(None)
-        approvals = set()
+        loop = asyncio.get_running_loop()
+        # request_id -> [choice, POSTs still allowed]
+        approvals = {}
         previous = None
-        while asyncio.get_running_loop().time() < deadline:
-            data = await self._json(session, "GET", f"/v1/runs/{run_id}", retries=2)
+        failing_since = None
+        failures = 0
+        while loop.time() < deadline:
+            try:
+                data = await self._json(
+                    session, "GET", f"/v1/runs/{run_id}", retries=2
+                )
+            except _Transient:
+                failing_since = failing_since or loop.time()
+                if loop.time() - failing_since >= self.OUTAGE_TOLERANCE:
+                    raise
+                failures += 1
+                await asyncio.sleep(
+                    min(self.POLL_INTERVAL * failures, self.OUTAGE_BACKOFF)
+                )
+                continue
+            failing_since, failures = None, 0
             if data.get("run_id", run_id) != run_id:
                 raise HermesUnavailable()
             status = data.get("status")
+            if on_running is not None and status not in _TERMINAL:
+                emit = await on_running() or emit
+                on_running, previous = None, None
             if status != previous and isinstance(status, str):
                 previous = status
                 emit({"event": "status", "status": status})
-            if status in ("completed", "failed", "cancelled", "interrupted"):
+            if status in _TERMINAL:
+                output = data.get("output")
+                if status in _NO_OUTPUT and not (
+                    isinstance(output, str) and output.strip()
+                ):
+                    return _NO_OUTPUT[status]
                 return self.final_text(data)
             if status == "waiting_for_approval":
                 approval = data.get("approval")
@@ -328,7 +380,6 @@ class HermesClient:
                 ):
                     raise HermesUnavailable()
                 if request_id not in approvals:
-                    approvals.add(request_id)
                     choice = "deny"
                     if approval_callback:
                         try:
@@ -340,51 +391,103 @@ class HermesClient:
                             choice = "deny"
                     if choice not in ("once", "deny"):
                         choice = "deny"
-                    await self._json(
-                        session,
-                        "POST",
-                        f"/v1/runs/{run_id}/approval",
-                        payload={"request_id": request_id, "choice": choice},
-                    )
+                    approvals[request_id] = [choice, self.APPROVAL_POSTS]
+                decision = approvals[request_id]
+                if decision[1] > 0:
+                    # A rejected POST (the run ended meanwhile) must not hide the
+                    # result: keep polling, and resend while it is still waiting.
+                    try:
+                        await self._json(
+                            session,
+                            "POST",
+                            f"/v1/runs/{run_id}/approval",
+                            payload={"request_id": request_id, "choice": decision[0]},
+                        )
+                        decision[1] = 0
+                    except HermesUnavailable:
+                        decision[1] -= 1
             elif status not in ("queued", "running", "stopping"):
                 raise HermesUnavailable()
             await asyncio.sleep(self.POLL_INTERVAL)
         raise HermesUnavailable()
 
-    async def recover_pending(self, on_terminal):
+    async def recover_pending(self, on_terminal, on_running=None, on_dropped=None):
         """Deliver results of runs left pending by a previous process.
 
         Polls every persisted run to a terminal status, then awaits
         ``on_terminal(channel_id, text)``. A truthy return removes the record;
         a falsy return (or an exception) keeps it for the next startup. Pending
         runs are never re-admitted, so the work is not run twice.
+
+        Recovery holds the conversation like a live turn does: new turns queue
+        behind it and ``active_run`` names the run still going. For such a run
+        ``on_running(channel_id, run_id)`` may return ``(on_event, close)``;
+        ``close(delivered)`` is awaited when it ends. ``on_dropped(channel_id)``
+        reports a record too old to recover.
         """
         if not self.key or not self.url:
             return
         records = self.list_pending()
         if not records:
             return
-        now = time.time()
-        async with aiohttp.ClientSession(
-            headers=self._headers(), trust_env=False
-        ) as session:
-            for record in records:
-                run_id = record["run_id"]
-                if now - record["created_at"] > self.MAX_RECORD_AGE:
-                    self.forget(run_id)
-                    continue
-                try:
-                    deadline = asyncio.get_running_loop().time() + self.RUN_TIMEOUT
-                    answer = await self._poll(session, run_id, None, deadline)
-                except HermesUnavailable:
-                    continue
-                delivered = False
-                try:
-                    delivered = await on_terminal(record["channel_id"], answer)
-                except Exception:
-                    delivered = False
-                if delivered:
-                    self.forget(run_id)
+        self._pending += 1
+        try:
+            async with self._lock:
+                async with aiohttp.ClientSession(
+                    headers=self._headers(), trust_env=False
+                ) as session:
+                    # One task each: a long run never delays a finished answer.
+                    await asyncio.gather(
+                        *(
+                            self._recover(
+                                session, record, on_terminal, on_running, on_dropped
+                            )
+                            for record in records
+                        ),
+                        return_exceptions=True,
+                    )
+        finally:
+            self._pending -= 1
+
+    async def _recover(self, session, record, on_terminal, on_running, on_dropped):
+        run_id, channel_id = record["run_id"], record["channel_id"]
+        if time.time() - record["created_at"] > self.MAX_RECORD_AGE:
+            self.forget(run_id)
+            if on_dropped is not None:
+                await on_dropped(channel_id)
+            return
+        close = None
+
+        async def running():
+            nonlocal close
+            self.active_run = run_id
+            if on_running is None:
+                return None
+            try:
+                card = await on_running(channel_id, run_id)
+            except Exception:
+                return None
+            if card is None:
+                return None
+            on_event, close = card
+            return _safe_emitter(on_event)
+
+        delivered = False
+        try:
+            deadline = asyncio.get_running_loop().time() + self.RUN_TIMEOUT
+            answer = await self._poll(
+                session, run_id, None, deadline, on_running=running
+            )
+            delivered = await on_terminal(channel_id, answer)
+            if delivered:
+                self.forget(run_id)
+        except Exception:
+            pass
+        finally:
+            if self.active_run == run_id:
+                self.active_run = None
+            if close is not None:
+                await close(bool(delivered))
 
     @staticmethod
     def final_text(data):
