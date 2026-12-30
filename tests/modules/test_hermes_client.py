@@ -1,27 +1,12 @@
 import asyncio
 import json
-from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import web
 
 from modules.hermes_client import HermesBusy, HermesClient, HermesUnavailable
-
-
-@asynccontextmanager
-async def server(handler):
-    app = web.Application()
-    app.router.add_route("*", "/{path:.*}", handler)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        await runner.cleanup()
+from tests.hermes_data import server
 
 
 async def test_runs_contract_history_idempotency_and_final_output():

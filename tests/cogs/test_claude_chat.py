@@ -5,7 +5,7 @@ import pytest
 from cogs.claude_chat import ClaudeChat
 from cogs.hermes import Hermes, RunProgress
 from modules.config import Config
-from tests.cogs.test_hermes import context, texto
+from tests.hermes_data import context, texto
 
 
 @pytest.fixture

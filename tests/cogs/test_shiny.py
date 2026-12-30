@@ -6,13 +6,7 @@ import pytest
 from cogs.shiny import Shiny
 from modules.config import Config
 from modules.shiny_channels import STARTUP_TEXT, intro_embed
-
-
-def guild_with(*member_ids):
-    guild = MagicMock()
-    guild.members = [MagicMock(id=i) for i in member_ids]
-    guild.get_member = lambda user_id: user_id if user_id in member_ids else None
-    return guild
+from tests.fakes import guild_with
 
 
 @pytest.fixture

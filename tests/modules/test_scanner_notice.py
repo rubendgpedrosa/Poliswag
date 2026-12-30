@@ -8,6 +8,7 @@ import pytest
 
 from modules.config import Config
 from modules.scanner_notice import FOOTER, post_scanner_status
+from tests.fakes import AsyncItems
 
 BOT = N(id=1)
 
@@ -17,25 +18,10 @@ def card_file(tmp_path, mocker):
     mocker.patch.object(Config, "SCANNER_CARD_FILE", str(tmp_path / "card.json"))
 
 
-class _History:
-    def __init__(self, items):
-        self.items = items
-
-    def __aiter__(self):
-        self._it = iter(self.items)
-        return self
-
-    async def __anext__(self):
-        try:
-            return next(self._it)
-        except StopIteration:
-            raise StopAsyncIteration
-
-
 def _channel(latest):
     channel = MagicMock()
     channel.send = AsyncMock(return_value=N(id=500))
-    channel.history = MagicMock(return_value=_History(latest))
+    channel.history = MagicMock(return_value=AsyncItems(latest))
     return channel
 
 
@@ -86,7 +72,7 @@ async def test_new_card_deletes_the_previous_one():
     channel.fetch_message = AsyncMock(return_value=old)
     await post_scanner_status(N(user=BOT), channel, discord.Embed(title="🔴 a"))
     channel.send = AsyncMock(return_value=N(id=501))
-    channel.history = MagicMock(return_value=_History([_card(author_id=2)]))
+    channel.history = MagicMock(return_value=AsyncItems([_card(author_id=2)]))
     await post_scanner_status(N(user=BOT), channel, discord.Embed(title="🔴 b"))
     channel.fetch_message.assert_awaited_once_with(500)
     old.delete.assert_awaited_once()
@@ -99,12 +85,12 @@ async def test_incident_start_is_kept_until_the_map_is_back(mocker):
     await post_scanner_status(N(user=BOT), channel, first)
     clock.return_value = 1_000_000 + 3600
     later = discord.Embed(title="⚠️ ainda em baixo")
-    channel.history = MagicMock(return_value=_History([]))
+    channel.history = MagicMock(return_value=AsyncItems([]))
     await post_scanner_status(N(user=BOT), channel, later)
     assert first.fields[0].value == later.fields[0].value
     clock.return_value = 1_000_000 + 2 * 3600 + 300
     back = discord.Embed(title="🟢 Mapa de volta")
-    channel.history = MagicMock(return_value=_History([]))
+    channel.history = MagicMock(return_value=AsyncItems([]))
     await post_scanner_status(N(user=BOT), channel, back)
     assert back.fields[0].name == "Esteve em baixo"
     assert back.fields[0].value.startswith("2 h 05 min")

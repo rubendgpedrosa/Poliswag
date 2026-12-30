@@ -26,6 +26,7 @@ from modules.utility import (
     FailureStreak,
     Utility,
 )
+from tests.fakes import AsyncItems
 
 
 @pytest.fixture
@@ -347,20 +348,6 @@ class TestSendEmbedToChannel:
         assert "No permission" in util.error_logger.error.call_args.args[0]
 
 
-class _AsyncMessageIter:
-    """Async-iterable stand-in for channel.history()."""
-
-    def __init__(self, messages):
-        self._messages = messages
-
-    def __aiter__(self):
-        async def gen():
-            for m in self._messages:
-                yield m
-
-        return gen()
-
-
 class TestFindQuestScanningMessage:
     async def test_returns_none_when_channel_is_none(self, util):
         assert await util.find_quest_scanning_message(None) is None
@@ -376,7 +363,7 @@ class TestFindQuestScanningMessage:
         # created_at must be timezone-aware (as Discord always provides)
         match.created_at = datetime.now(timezone.utc)
         channel = MagicMock()
-        channel.history = MagicMock(return_value=_AsyncMessageIter([match]))
+        channel.history = MagicMock(return_value=AsyncItems([match]))
         result = await util.find_quest_scanning_message(channel)
         assert result is match
 
@@ -390,7 +377,7 @@ class TestFindQuestScanningMessage:
         old = MagicMock(author=util.poliswag.user, embeds=[embed])
         old.created_at = midnight - timedelta(minutes=1)
         channel = MagicMock()
-        channel.history = MagicMock(return_value=_AsyncMessageIter([old]))
+        channel.history = MagicMock(return_value=AsyncItems([old]))
         assert await util.find_quest_scanning_message(channel) is None
 
     async def test_an_embed_without_a_title_is_passed_over(self, util):
@@ -406,7 +393,7 @@ class TestFindQuestScanningMessage:
             created_at=now,
         )
         channel = MagicMock()
-        channel.history = MagicMock(return_value=_AsyncMessageIter([summary, scan]))
+        channel.history = MagicMock(return_value=AsyncItems([summary, scan]))
         assert await util.find_quest_scanning_message(channel) is scan
 
     async def test_returns_none_when_author_differs(self, util):
@@ -418,7 +405,7 @@ class TestFindQuestScanningMessage:
         other.embeds = [embed]
         other.created_at = datetime.combine(today, datetime.min.time())
         channel = MagicMock()
-        channel.history = MagicMock(return_value=_AsyncMessageIter([other]))
+        channel.history = MagicMock(return_value=AsyncItems([other]))
         assert await util.find_quest_scanning_message(channel) is None
 
     async def test_returns_none_when_no_matching_embed(self, util):
@@ -426,7 +413,7 @@ class TestFindQuestScanningMessage:
         msg.author = util.poliswag.user
         msg.embeds = []
         channel = MagicMock()
-        channel.history = MagicMock(return_value=_AsyncMessageIter([msg]))
+        channel.history = MagicMock(return_value=AsyncItems([msg]))
         assert await util.find_quest_scanning_message(channel) is None
 
     async def test_exception_is_logged_and_returns_none(self, util):

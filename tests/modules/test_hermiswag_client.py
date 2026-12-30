@@ -9,7 +9,7 @@ from aiohttp import web
 
 from modules.conversation_model import AGENT_INSTRUCTIONS, ConversationModel
 from modules.hermiswag_client import HermiswagClient, reply_text
-from tests.modules.test_hermes_client import server
+from tests.hermes_data import server
 
 
 def test_reply_text_accepts_the_json_shape_or_plain_text():

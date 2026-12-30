@@ -253,3 +253,14 @@ def sample_name_maps() -> tuple[dict, dict]:
     pokemon_names = {"1": "Bulbasaur", "25": "Pikachu", "150": "Mewtwo"}
     item_names = {"1": "Poké Ball", "2": "Great Ball", "701": "Razz Berry"}
     return pokemon_names, item_names
+
+
+@pytest.fixture
+def images_as_is(monkeypatch):
+    """Cards check their picture over HTTP; tests/modules/test_event_images.py
+    covers that. A test that asks for this takes every image as it is."""
+
+    async def image_as_is(url):
+        return url
+
+    monkeypatch.setattr("modules.event_notices.usable_image", image_as_is)

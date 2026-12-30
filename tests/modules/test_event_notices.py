@@ -33,17 +33,9 @@ SUMMARY = Summary(
     note="Totais diários de 07/04 · incluem atividade fora do horário do evento.",
 )
 
+pytestmark = pytest.mark.usefixtures("images_as_is")
+
 # --- fixtures -----------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _images_as_is(monkeypatch):
-    async def image_as_is(url):
-        return url
-
-    # Cards check their picture over HTTP; tests/modules/test_event_images.py
-    # covers that. Here every image is taken as it is.
-    monkeypatch.setattr("modules.event_notices.usable_image", image_as_is)
 
 
 def _make_poliswag():

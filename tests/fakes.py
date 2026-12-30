@@ -29,3 +29,21 @@ class FakeHandle:
     async def unit(self, work, *args, **options):
         self.units.append((work, args, options))
         return work(self.connection, *args)
+
+
+def guild_with(*member_ids):
+    guild = MagicMock()
+    guild.members = [MagicMock(id=i) for i in member_ids]
+    guild.get_member = lambda user_id: user_id if user_id in member_ids else None
+    return guild
+
+
+class AsyncItems:
+    """An async-iterable stand-in for channel.history()."""
+
+    def __init__(self, items):
+        self.items = items
+
+    async def __aiter__(self):
+        for item in self.items:
+            yield item

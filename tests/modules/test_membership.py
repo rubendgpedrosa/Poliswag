@@ -1,13 +1,7 @@
 from unittest.mock import MagicMock
 
 from modules.membership import is_member
-
-
-def guild_with(*member_ids):
-    guild = MagicMock()
-    guild.members = [MagicMock(id=i) for i in member_ids]
-    guild.get_member = lambda user_id: user_id if user_id in member_ids else None
-    return guild
+from tests.fakes import guild_with
 
 
 def test_a_cached_member_is_a_member():

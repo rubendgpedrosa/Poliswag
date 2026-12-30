@@ -40,6 +40,8 @@ from modules.trade_digest import TradeDigest
 from modules.trade_dm import TradeDM
 from tests.fakes import FakeHandle
 
+pytestmark = pytest.mark.usefixtures("images_as_is")
+
 # --- fixtures -----------------------------------------------------------------
 
 
@@ -50,12 +52,6 @@ def _no_real_side_effects(monkeypatch, tmp_path):
 
     monkeypatch.setattr(Config, "HEARTBEAT_FILE", str(tmp_path / "heartbeat"))
 
-    async def image_as_is(url):
-        return url
-
-    # Cards check their picture over HTTP; tests/modules/test_event_images.py
-    # covers that. Here every image is taken as it is.
-    monkeypatch.setattr("modules.event_notices.usable_image", image_as_is)
     monkeypatch.setattr(
         "modules.shiny_availability.ShinyAvailability.tick", AsyncMock()
     )
