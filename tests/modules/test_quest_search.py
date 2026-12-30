@@ -1305,3 +1305,85 @@ class TestTranslateFallback:
         quest = {"quest_title": "quest_unknown_key", "quest_target": "5"}
         qs.add_quest_to_found_quests(found, quest)
         assert found[0]["quest_title"] == "quest_unknown_key"
+
+
+# --- review fixes: duplicates, event loop, missing data ------------------------
+
+
+def _stardust_stop(name="Stop", lat=39.75, lon=-8.80, title="quest_catch_pokemon"):
+    return {
+        "name": name,
+        "lat": lat,
+        "lon": lon,
+        "quest_title": title,
+        "quest_target": 3,
+        "quest_reward_type": 3,
+        "quest_reward_amount": 500,
+        "quest_pokemon_id": None,
+        "quest_item_id": None,
+        "quest_expiry": 4102444800,
+    }
+
+
+class TestOverlappingTrackedWords:
+    async def test_a_stop_matched_by_two_words_counts_once(self, qs, mocker):
+        qs.poliswag.db = AsyncMock()
+        qs.poliswag.db.get_data_from_database.return_value = [
+            {"target": "stardust"},
+            {"target": "catch"},
+        ]
+        qs.poliswag.quest_search = qs
+        stop = _stardust_stop()
+        qs.get_quest_data = AsyncMock(return_value={"data": [stop]})
+        qs.get_alternative_quest_data = AsyncMock(return_value={"data": []})
+        mocker.patch("modules.quest_search.scan_areas.ensure", AsyncMock())
+        mocker.patch("modules.quest_search.scan_areas.area_for", return_value="leiria")
+        build = mocker.patch(
+            "modules.embeds.build_tracked_summary_embeds", new=AsyncMock()
+        )
+        channel = MagicMock()
+        channel.send = AsyncMock()
+
+        await qs.check_tracked(channel)
+
+        groups = [g for call in build.await_args_list for g in call.args[1].values()]
+        assert groups and all(len(g["pokestops"]) == 1 for g in groups)
+
+
+class TestWithoutMasterfile:
+    def test_grouping_an_item_reward_does_not_fail(self, qs):
+        qs.masterfile_data = None
+        stop = {
+            **_stardust_stop(),
+            "quest_reward_type": 2,
+            "quest_item_id": 1,
+            "quest_slug": "reward/unknown/0.png",
+        }
+        groups = qs.group_pokestops_by_reward([{"quest_title": "T", "quests": [stop]}])
+        assert [len(g["pokestops"]) for g in groups.values()] == [1]
+
+    def test_missing_name_files_give_no_ids(self, qs):
+        assert qs.get_pokemon_id_by_pokemon_name_map("pika") == []
+        assert qs.get_item_id_by_item_name_map("ball") == []
+
+
+class TestNameMapRebuild:
+    def test_maps_in_use_are_replaced_not_mutated(self, qs, tmp_path):
+        qs.POKEMON_NAME_FILE = str(tmp_path / "pokemon.json")
+        qs.ITEM_NAME_FILE = str(tmp_path / "item.json")
+        qs.pokemon_name_map = old_pokemon = {"1": "bulbasaur"}
+        qs.item_name_map = old_item = {"9": "old"}
+        qs.generate_pokemon_item_name_map()
+        assert old_pokemon == {"1": "bulbasaur"}
+        assert old_item == {"9": "old"}
+        assert qs.pokemon_name_map["25"] == "pikachu"
+        assert qs.item_name_map["2"] == "great ball"
+
+
+class TestStopWithoutName:
+    def test_embed_says_pokestop(self, qs):
+        embed = qs.create_quest_embed(
+            "T", [{"lat": 39.7, "lon": -8.8, "name": None}], area="leiria"
+        )
+        assert "**A** · Pokéstop" in embed.description
+        assert "None" not in embed.description

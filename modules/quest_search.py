@@ -197,40 +197,54 @@ class QuestSearch:
             sample_item = next(iter(self.masterfile_data["items"].items()), None)
             logging.info(f"Sample item structure: {sample_item}")
 
-        self.pokemon_name_map = {}
+        # Built aside and assigned once: this runs in a worker thread while
+        # searches iterate the current maps.
+        pokemon_name_map = {}
         for pokemon_id, details in self.masterfile_data["pokemon"].items():
             if isinstance(details, dict) and "name" in details:
-                self.pokemon_name_map[pokemon_id] = details["name"].lower()
+                pokemon_name_map[pokemon_id] = details["name"].lower()
             else:
                 # Handle the case where details is a string or doesn't have a "name" key
                 logging.warning(
                     f"Unexpected pokemon data format for ID {pokemon_id}: {details}"
                 )
 
-        self.item_name_map = {}
+        item_name_map = {}
         for item_id, details in self.masterfile_data["items"].items():
             if isinstance(details, dict) and "name" in details:
-                self.item_name_map[item_id] = details["name"].lower()
+                item_name_map[item_id] = details["name"].lower()
             elif isinstance(details, str):
                 # If details is directly a string, use it as the name
-                self.item_name_map[item_id] = details.lower()
+                item_name_map[item_id] = details.lower()
             else:
                 logging.warning(
                     f"Unexpected item data format for ID {item_id}: {details}"
                 )
 
+        self.pokemon_name_map = pokemon_name_map
+        self.item_name_map = item_name_map
+
         try:
             with open(self.POKEMON_NAME_FILE, "w") as file:
-                json.dump(self.pokemon_name_map, file, indent=4)
+                json.dump(pokemon_name_map, file, indent=4)
             with open(self.ITEM_NAME_FILE, "w") as file:
-                json.dump(self.item_name_map, file, indent=4)
+                json.dump(item_name_map, file, indent=4)
         except Exception as e:
             logging.error(f"Error generating pokemon/item name map: {e}")
 
+    @staticmethod
+    def _read_name_file(path):
+        """A saved name map; empty when there is no readable file yet."""
+        try:
+            with open(path, "r") as file:
+                return json.load(file)
+        except (OSError, ValueError) as e:
+            logging.warning(f"Name map unavailable ({path}): {e}")
+            return {}
+
     def get_pokemon_id_by_pokemon_name_map(self, search_keyword):
         if not self.pokemon_name_map:
-            with open(self.POKEMON_NAME_FILE, "r") as file:
-                self.pokemon_name_map = json.load(file)
+            self.pokemon_name_map = self._read_name_file(self.POKEMON_NAME_FILE)
 
         if not self.pokemon_name_map:
             return []
@@ -245,8 +259,7 @@ class QuestSearch:
 
     def get_item_id_by_item_name_map(self, search_keyword):
         if not self.item_name_map:
-            with open(self.ITEM_NAME_FILE, "r") as file:
-                self.item_name_map = json.load(file)
+            self.item_name_map = self._read_name_file(self.ITEM_NAME_FILE)
 
         if not self.item_name_map:
             return []
@@ -507,7 +520,8 @@ class QuestSearch:
             lat, lon = stop["lat"], stop["lon"]
             maps_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
             label = chr(65 + idx)  # A, B, C … matches the static map markers
-            lines.append(f"**{label}** · {stop['name']} — [🗺️ Mapa]({maps_url})")
+            name = stop["name"] or "Pokéstop"
+            lines.append(f"**{label}** · {name} — [🗺️ Mapa]({maps_url})")
 
         embed = status_embed(quest_title, "\n".join(lines), color=color)
 
@@ -538,7 +552,10 @@ class QuestSearch:
 
     def group_pokestops_by_reward(self, found_quests):
         """Stops that show the same message: keyed by (picture, title, amount)."""
+        masterfile = self.masterfile_data or {}
         reward_groups = {}
+        # Two tracked words can find the same quest: count each stop once.
+        seen_stops = {}
         for quest_group in found_quests:
             quest_title = quest_group["quest_title"]
             for pokestop in quest_group["quests"]:
@@ -548,6 +565,15 @@ class QuestSearch:
                 key = (pokestop["quest_slug"], quest_title, amount)
                 if key not in reward_groups:
                     reward_groups[key] = {"title": quest_title, "pokestops": []}
+                    seen_stops[key] = set()
+                stop = (
+                    pokestop.get("name"),
+                    pokestop.get("lat"),
+                    pokestop.get("lon"),
+                )
+                if stop in seen_stops[key]:
+                    continue
+                seen_stops[key].add(stop)
                 reward_groups[key]["pokestops"].append(pokestop)
 
         for group_data in reward_groups.values():
@@ -559,7 +585,7 @@ class QuestSearch:
             item_id = fields["item_id"] or ""
 
             if reward_type == 2:  # Item
-                if amount and item_id and "items" in self.masterfile_data:
+                if amount and item_id and "items" in masterfile:
                     item_name = self._masterfile_name("items", item_id)
                     if item_name:
                         group_data["reward_text"] = f"{amount}x {item_name}"
@@ -569,8 +595,8 @@ class QuestSearch:
                     group_data["reward_text"] = f"{amount} Stardust"
 
             elif reward_type == 4:  # Candies
-                if amount and pokemon_id and "pokemon" in self.masterfile_data:
-                    pokemon_data = self.masterfile_data["pokemon"].get(
+                if amount and pokemon_id and "pokemon" in masterfile:
+                    pokemon_data = masterfile["pokemon"].get(
                         str(pokemon_id), None
                     )
                     if isinstance(pokemon_data, dict) and "name" in pokemon_data:
@@ -581,8 +607,8 @@ class QuestSearch:
                         group_data["reward_text"] = f"{amount} Candy"
 
             elif reward_type == 7:  # Pokemon
-                if pokemon_id and "pokemon" in self.masterfile_data:
-                    pokemon_data = self.masterfile_data["pokemon"].get(
+                if pokemon_id and "pokemon" in masterfile:
+                    pokemon_data = masterfile["pokemon"].get(
                         str(pokemon_id), None
                     )
                     if isinstance(pokemon_data, dict) and "name" in pokemon_data:
@@ -591,7 +617,7 @@ class QuestSearch:
                         group_data["reward_text"] = pokemon_data
 
             elif reward_type == 12:  # Mega Energy
-                if amount and pokemon_id and "pokemon" in self.masterfile_data:
+                if amount and pokemon_id and "pokemon" in masterfile:
                     pokemon_name = self._masterfile_name("pokemon", pokemon_id)
                     if pokemon_name:
                         group_data["reward_text"] = (
