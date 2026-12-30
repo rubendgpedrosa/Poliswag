@@ -48,11 +48,7 @@ EXTERNAL_TABLES = {
 }
 
 # Columns the code uses and the migrations lack. Delete an entry when fixed.
-KNOWN_GAPS = {
-    # DB-02: 010 and 013 create these tables without costume_id.
-    ("trade_notice", "costume_id"),
-    ("trade_dm_notice", "costume_id"),
-}
+KNOWN_GAPS: set[tuple[str, str]] = set()
 
 _KEYWORDS = set("""
     all and as asc between binary by case char collate convert cross current_date
