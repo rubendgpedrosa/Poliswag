@@ -36,7 +36,8 @@ async def fetch_data(endpoint_key, log_fn=None, timeout=20, method="GET", data=N
     """
     Fetch data from a named endpoint defined in Config.ENDPOINTS.
     In DEV mode, returns mock JSON from the mock_data/ directory instead.
-    Returns parsed JSON (dict/list/str) or None on failure.
+    Returns parsed JSON (dict/list/str) or None on failure. A webhook returns
+    True for any 2xx answer, whatever its body.
     """
 
     def _log(msg, level="ERROR"):
@@ -75,6 +76,10 @@ async def fetch_data(endpoint_key, log_fn=None, timeout=20, method="GET", data=N
             timeout=aiohttp.ClientTimeout(total=timeout),
         ) as response:
             response.raise_for_status()
+            if endpoint_key in _WEBHOOK_ENDPOINTS:
+                # A webhook (all_down → Home Assistant) acks with an empty
+                # 2xx body: that is delivery, not a failure.
+                return True
             content_type = response.headers.get("Content-Type", "")
 
             if "application/json" in content_type:
@@ -82,10 +87,7 @@ async def fetch_data(endpoint_key, log_fn=None, timeout=20, method="GET", data=N
 
             text = await response.text()
             if not text.strip():
-                # A webhook (all_down → Home Assistant) acks with an empty
-                # 2xx body: that is delivery, not a failure.
-                level = "INFO" if endpoint_key in _WEBHOOK_ENDPOINTS else "ERROR"
-                _log(f"Empty response from {endpoint_key}", level)
+                _log(f"Empty response from {endpoint_key}")
                 return None
 
             try:
