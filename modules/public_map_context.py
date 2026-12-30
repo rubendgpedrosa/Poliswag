@@ -24,14 +24,6 @@ MAX_ROWS = 20
 MAX_TEXT = 2000
 QUERY_TIMEOUT = 5
 
-_MAP = re.compile(
-    r"\b(spawn\w*|aparec\w*|encontr\w*|pokemon|shiny|raid\w*|"
-    r"ginasi\w*|gym\w*|ovo\w*|egg\w*|boss\w*|quest\w*|tarefa\w*|"
-    r"pesquisa\w*|recompensa\w*|stardust|poeira\s+estelar|"
-    r"mega\s+energy|lure\w*|isca\w*|modulo\w*|pokestop\w*|mapa|map|"
-    r"numeros?|estatistic\w*|stats?|max\s+battle\w*|dynamax|gigantamax|"
-    r"power\s+spot\w*|onde\s+fica\w*|coordenad\w*)\b"
-)
 _SPAWN = re.compile(
     r"\b(spawn\w*|aparec\w*|encontr\w*|pokemon|shiny|mapa|map|"
     r"numeros?|estatistic\w*|stats?)\b"
@@ -213,6 +205,9 @@ class PublicMapContext:
                     continue
                 self._names.setdefault(normalized(name), (pokemon_id, name))
                 self._by_id.setdefault(pokemon_id, name)
+        self._longest_first = sorted(
+            self._names.items(), key=lambda item: -len(item[0])
+        )
 
     def recognize(self, text):
         """Return at most five (id, display name) matches, longest first."""
@@ -220,12 +215,14 @@ class PublicMapContext:
             return []
         normalized_text = normalized(text)
         found = []
-        for name, (pokemon_id, display) in sorted(
-            self._names.items(), key=lambda item: -len(item[0])
-        ):
+        for name, (pokemon_id, display) in self._longest_first:
             if len(found) == 5:
                 break
-            if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", normalized_text):
+            # The substring test first: a regex per species (over 1000) does
+            # not fit re's cache and blocked the event loop for 145 ms.
+            if name in normalized_text and re.search(
+                rf"(?<!\w){re.escape(name)}(?!\w)", normalized_text
+            ):
                 found.append((pokemon_id, display))
         return found
 
@@ -491,6 +488,7 @@ class PublicMapContext:
             now = time.time()
             ids = [pokemon_id for pokemon_id, _ in species]
             rows = []
+            cut = False
             for prefix in ("quest", "alternative_quest"):
                 fields = (
                     "name, lat, lon, "
@@ -515,10 +513,11 @@ class PublicMapContext:
                     f"AND {prefix}_expiry > UNIX_TIMESTAMP() "
                     "AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s "
                     f"{species_filter}{reward_filter}"
-                    f"ORDER BY {prefix}_expiry ASC LIMIT 20",
+                    f"ORDER BY {prefix}_expiry ASC LIMIT 21",
                     tuple(params),
                 )
-                for row in result:
+                cut = cut or len(result) > MAX_ROWS
+                for row in result[:MAX_ROWS]:
                     if isinstance(row, dict):
                         rows.append((prefix, row))
             items = []
@@ -547,7 +546,7 @@ class PublicMapContext:
                     }
                 )
             items.sort(key=lambda item: item["_expiry"])
-            truncated = len(items) > MAX_ROWS
+            truncated = cut or len(items) > MAX_ROWS
             for item in items:
                 item.pop("_expiry", None)
             return {
