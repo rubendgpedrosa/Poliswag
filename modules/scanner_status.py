@@ -45,6 +45,8 @@ class ScannerStatus(LoggingMixin):
         self.map_down_alerted = False
         self._map_down_discord_sent = False
         self._map_restored_dashboard_sent = False
+        # Areas the quest check last left out, to log each one once.
+        self._fenceless_areas = set()
         self.ALL_DOWN_REQUEST_COOLDOWN = 900  # 15 minutes
         # The alert survives a restart: without it a deploy while the map was
         # down sent "Mapa sem dados" a second time, and one right after the
@@ -452,18 +454,23 @@ class ScannerStatus(LoggingMixin):
             return
         if not self._map_restored_dashboard_sent:
             try:
-                await fetch_data(
-                    "all_down", log_fn=self._log, method="POST", data=payload
+                sent = await fetch_data(
+                    "all_down",
+                    # Retried every pass until it gets through: not an ERROR.
+                    log_fn=lambda message, level="ERROR": self._log(message, "WARNING"),
+                    method="POST",
+                    data=payload,
                 )
+                self._map_restored_dashboard_sent = sent is not None
             except Exception as e:
                 self._log(f"Error sending map-restored notification: {e}")
-            self._map_restored_dashboard_sent = True
         outbox = outbox_for(self.poliswag)
         # A map-down DM still on its way is closed too: it goes first.
         if self._map_down_discord_sent or outbox.pending("map:down"):
             await outbox.deliver("owner", "map:restored", self._send_map_restored)
             return
-        self.map_down_alerted = False
+        # Still "down" while the dashboard has not heard: the next pass retries.
+        self.map_down_alerted = not self._map_restored_dashboard_sent
 
     async def _send_map_down(self, text: str) -> None:
         async def send():
@@ -504,7 +511,7 @@ class ScannerStatus(LoggingMixin):
             if not delivered:
                 return False
             self._map_down_discord_sent = False
-        self.map_down_alerted = False
+        self.map_down_alerted = not self._map_restored_dashboard_sent
         self._remember_map_alert()
         return True
 
@@ -571,8 +578,16 @@ class ScannerStatus(LoggingMixin):
             counted = {
                 row["area_key"]: await self._count_area(db, row) for row in areas
             }
-            if any(pair is None for pair in counted.values()):
+            # An area without a usable fence cannot be counted: it is left out,
+            # so it does not hold back the others.
+            fenceless = {key for key, pair in counted.items() if pair is None}
+            for key in sorted(fenceless - self._fenceless_areas):
+                self._log(f"Quest scan check leaves out area {key!r}: no usable fence")
+            self._fenceless_areas = fenceless
+            areas = [row for row in areas if row["area_key"] not in fenceless]
+            if not areas:
                 return None
+            counted = {row["area_key"]: counted[row["area_key"]] for row in areas}
             scanned = {key: pair[0] for key, pair in counted.items()}
             expected = {key: pair[1] for key, pair in counted.items()}
 
@@ -622,8 +637,7 @@ class ScannerStatus(LoggingMixin):
         so a stop in a neighbouring area is never counted here. Both numbers
         come from the same rows, so the total is always the live one: a
         changed fence or a newly activated area needs no stored value and no
-        recount. Returns ``None`` when the area has no usable fence or the
-        query fails.
+        recount. Returns ``None`` when the area has no usable fence.
         """
         box = scan_areas.area_bbox(area["area_key"])
         if box is None:
@@ -639,8 +653,6 @@ class ScannerStatus(LoggingMixin):
             """,
             params=(box[0], box[2], box[1], box[3]),
         )
-        if rows is None:
-            return None
         scanned = total = 0
         for row in rows:
             if scan_areas.area_for(row["lat"], row["lon"]) != area["area_key"]:

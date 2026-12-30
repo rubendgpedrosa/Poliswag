@@ -265,3 +265,16 @@ async def test_a_refused_command_stays_silent(monkeypatch):
     send, default = await _invoke(monkeypatch, command, "")
     send.assert_not_awaited()
     default.assert_awaited_once()
+
+
+async def test_a_failed_tree_sync_does_not_stop_startup(mocker):
+    mocker.patch("main.apply_migrations", new=AsyncMock())
+    mocker.patch("main.scan_areas.use")
+    mocker.patch("main.scan_areas.refresh", new=AsyncMock())
+    mocker.patch("main.EventPanelView")
+    mocker.patch("main.FortReviewView")
+    bot = MagicMock()
+    bot.load_extension = AsyncMock()
+    bot.tree.sync = AsyncMock(side_effect=OSError("discord down"))
+    await Poliswag.setup_hook(bot)
+    bot.utility.log_to_file.assert_called_once()

@@ -918,3 +918,12 @@ class TestFakeHandle:
 
         assert await handle.unit(work, 2, read_timeout=15) == 6
         assert handle.units == [(work, (2,), {"read_timeout": 15})]
+
+
+async def test_a_unit_can_bound_the_statement_time_on_the_server(mocker):
+    mocker.patch.object(DatabaseConnector, "connect_to_db")
+    connect = mocker.patch("modules.database_connector.connect")
+    await DatabaseConnector("x").unit(lambda db: None, max_statement_time=10)
+    assert connect.call_args.kwargs["init_command"] == (
+        "SET SESSION max_statement_time=10"
+    )

@@ -24,7 +24,7 @@ from collections import defaultdict
 import discord
 
 from modules.config import Config
-from modules.trade_digest import CATEGORY_LABELS
+from modules.trade_digest import CATEGORY_LABELS, READ_LIMITS
 
 # The site writes a spare and its tick in one transaction; a short delay keeps
 # a spare from being read half-way through a burst of taps.
@@ -150,7 +150,7 @@ class TradeDM:
 
     async def tick(self):
         site_db = self.poliswag.site_db
-        batch = await site_db.unit(self._read_batch)
+        batch = await site_db.unit(self._read_batch, **READ_LIMITS)
         if batch["initialise"]:
             await site_db.unit(self._advance_watermark, batch["cutoff"])
             return
@@ -161,7 +161,9 @@ class TradeDM:
         recipients = list(by_recipient.items())
 
         for recipient_id, rows in recipients[:_RECIPIENTS_PER_TICK]:
-            holders = await site_db.unit(self._holders, recipient_id, rows)
+            holders = await site_db.unit(
+                self._holders, recipient_id, rows, **READ_LIMITS
+            )
             try:
                 user = self.poliswag.get_user(
                     int(recipient_id)

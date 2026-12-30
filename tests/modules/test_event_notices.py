@@ -753,3 +753,29 @@ class TestWeeklyDigestLimits:
         combined = "\n".join(c.kwargs["embed"].description for c in calls)
         for i in range(80):
             assert f"Event-{i:03d}-" in combined
+
+
+async def test_a_failed_acknowledgement_does_not_repeat_the_post():
+    poliswag = MagicMock()
+    poliswag.event_manager.mark_event_notified = AsyncMock(
+        side_effect=[RuntimeError("read only"), RuntimeError("still"), None]
+    )
+    notices = EventNotices(poliswag)
+    event = {"name": "Dia", "start": "2026-10-16 10:00:00", "end": None}
+    channel = MagicMock()
+    channel.send = AsyncMock()
+    changed = {"ended": [], "started": [event]}
+
+    async def boards(channel, heading, panels, groups, cards, *, is_end, acknowledge):
+        for group in groups:
+            await channel.send(heading)
+            await notices._ack_events(group, is_end=is_end)
+
+    notices._send_boards = boards
+    notices._started_panel = AsyncMock()
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            await notices.send_change_notifications(channel, changed, acknowledge=True)
+    await notices.send_change_notifications(channel, changed, acknowledge=True)
+    channel.send.assert_awaited_once()
+    assert not notices._unacked

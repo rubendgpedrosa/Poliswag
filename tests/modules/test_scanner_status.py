@@ -1434,7 +1434,8 @@ class TestMapDiscordAlerts:
         assert scanner_status._map_down_discord_sent is True
         await scanner_status.trigger_map_restored_action(5)
         assert discord_alert.await_count == 2
-        assert scanner_status.map_down_alerted is False
+        # Discord is told; the alert stays open until the dashboard hears too.
+        assert scanner_status.map_down_alerted is True
 
     @pytest.mark.parametrize("failure", [False, RuntimeError("Discord unavailable")])
     async def test_failed_down_delivery_retries_after_cooldown(
@@ -1556,3 +1557,31 @@ class TestMapAlertSurvivesARestart:
         real_now = time.time()
         mocker.patch("modules.state_store.time.time", return_value=real_now + 1801)
         assert self._restarted().map_down_alerted is False
+
+
+class TestFailedRestoreWebhook:
+    async def test_it_is_sent_again_until_it_succeeds(self, scanner_status, mocker):
+        mocker.patch("modules.scanner_status.Config.IS_PRODUCTION", True)
+        fetch = mocker.patch(
+            "modules.scanner_status.fetch_data",
+            new=AsyncMock(side_effect=[None, True]),
+        )
+        scanner_status.map_down_alerted = True
+        await scanner_status.trigger_map_restored_action(5)
+        assert scanner_status.map_down_alerted is True
+        assert scanner_status._map_restored_dashboard_sent is False
+        await scanner_status.trigger_map_restored_action(6)
+        assert scanner_status.map_down_alerted is False
+        assert fetch.await_count == 2
+
+
+class TestFencelessArea:
+    async def test_it_is_left_out_and_logged_once(self, scanner_status, mocker):
+        helper = TestIsQuestScanningComplete()
+        helper._prime(scanner_status, mocker)
+        log = mocker.patch.object(scanner_status, "_log")
+        for _ in range(2):
+            scanner_status._count_area = AsyncMock(side_effect=[(10, 371), None])
+            result = await scanner_status.is_quest_scanning_complete()
+            assert [d["scanned"] for d in result["areas"].values()] == [10]
+        log.assert_called_once()

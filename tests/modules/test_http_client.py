@@ -250,8 +250,9 @@ class TestHttpBranchFailures:
         _install_aiohttp_mock(mocker, text_data="", content_type="text/plain")
         log = MagicMock()
         result = await http_client.fetch_data("all_down", log_fn=log, method="POST")
-        assert result is None
-        assert log.call_args.args[1] == "INFO"
+        # Delivered: True, so a caller can tell it from a failure (None).
+        assert result is True
+        log.assert_not_called()
 
     async def test_invalid_json_text_for_non_events_returns_none(self, mocker):
         mocker.patch.object(http_client.Config, "IS_PRODUCTION", True)
