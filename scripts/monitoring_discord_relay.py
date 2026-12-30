@@ -234,6 +234,14 @@ def process_alerts(payload, *, send, state_path=STATE_PATH, now=None, edit=None)
     sent = 0
     for name, changed in changes.items():
         incident = incidents.get(name)
+        if incident is not None:
+            # A check whose "resolved" never arrived expires with its state
+            # entry. With none left firing, this is a new incident (and DM).
+            incident["checks"] = {
+                k: v for k, v in incident["checks"].items() if k in state
+            }
+            if not any(c["status"] == "firing" for c in incident["checks"].values()):
+                incident = None
         if incident is None:
             incident = {"opened": now, "message": None, "checks": {}}
         for alert in changed:
