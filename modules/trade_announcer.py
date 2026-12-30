@@ -9,7 +9,7 @@ from collections import defaultdict
 import discord
 
 from modules.config import Config
-from modules.trade_digest import CATEGORY_LABELS
+from modules.trade_digest import CATEGORY_LABELS, READ_LIMITS
 
 _CUTOFF_SQL = "UTC_TIMESTAMP() - INTERVAL 90 SECOND"
 _DETAIL_LIMIT = 8
@@ -34,12 +34,12 @@ class TradeAnnouncer:
             channel = await self.poliswag.fetch_channel(Config.TRADES_CHANNEL_ID)
 
         site_db = self.poliswag.site_db
-        batch = await site_db.unit(self._read_batch)
+        batch = await site_db.unit(self._read_batch, **READ_LIMITS)
         if batch["initialise"]:
             await site_db.unit(self._initialise, batch["cutoff"])
             return
         if not batch["connections"]:
-            await site_db.unit(self._advance, batch["cutoff"])
+            await site_db.unit(self._advance_watermark, batch["cutoff"])
             return
 
         grouped = defaultdict(list)
@@ -118,9 +118,6 @@ class TradeAnnouncer:
             cursor.execute(
                 "UPDATE poliswag.poliswag SET last_trade_notice_at = %s", (cutoff,)
             )
-
-    def _advance(self, db, cutoff):
-        self._advance_watermark(db, cutoff)
 
     def _record_notices(self, db, rows):
         """Mark these connections as announced, so they are never sent twice."""

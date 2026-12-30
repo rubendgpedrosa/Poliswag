@@ -269,7 +269,11 @@ class TestUnitsOfWork:
             "_record_notices",
             "_advance_watermark",
         ]
-        assert all(options == {} for _work, _args, options in handle.units)
+        # Only the reads are bounded on the server; the writes keep the defaults.
+        assert [options for _work, _args, options in handle.units] == [
+            {"read_timeout": 15, "max_statement_time": 10} if work.__name__ in ("_read_batch", "_holders") else {}
+            for work, _args, _options in handle.units
+        ]
         assert handle.units[1][1] == ("2", [give()])
         assert handle.units[-1][1] == ("c",)
         user.send.assert_awaited_once()

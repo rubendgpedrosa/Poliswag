@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime
+import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from modules.config import Config
@@ -398,11 +399,10 @@ class TestRowsSince:
         assert "UPDATE" not in first.args[0]
         assert "UPDATE" not in second.args[0]
         assert second.args[1] == ("s", "c")
-        # One unit on the handle it was given, with the old connection's
-        # options: dict rows (the defaults).
+        # One unit on the handle it was given, bounded like the other reads.
         ((_work, args, options),) = handle.units
         assert args == (3,)
-        assert options == {}
+        assert options == {"read_timeout": 15, "max_statement_time": 10}
 
 
 class TestUnitsOfWork:
@@ -429,7 +429,11 @@ class TestUnitsOfWork:
             "_read_batch",
             "_record",
         ]
-        assert all(options == {} for _work, _args, options in handle.units)
+        # Only the reads are bounded on the server; the writes keep the defaults.
+        assert [options for _work, _args, options in handle.units] == [
+            {"read_timeout": 15, "max_statement_time": 10} if work.__name__ in ("_read_batch", "_holders") else {}
+            for work, _args, _options in handle.units
+        ]
         assert handle.units[1][1] == ("c",)
         channel.send.assert_awaited_once()
 
@@ -439,3 +443,29 @@ class TestLongField:
         rows = [row(discord_id=i, display_name="T" * 70) for i in range(12)]
         value = field(build_digest(rows), "\u2728 Para trocar")
         assert "\u2026 e mais" in value
+
+
+def test_a_failed_watermark_write_does_not_repeat_the_post():
+    sender, channel = digest_sender()
+    sender._read_batch.return_value = {"cutoff": "c", "rows": [row()]}
+    sender._record.side_effect = [RuntimeError("read only"), RuntimeError("x"), None]
+    now = datetime(2026, 10, 16, 10, 0)
+    with patch.object(Config, "TRADES_CHANNEL_ID", 1):
+        for _ in range(2):
+            with pytest.raises(RuntimeError):
+                asyncio.run(sender.tick(now))
+        asyncio.run(sender.tick(now))
+        asyncio.run(sender.tick(now))
+    channel.send.assert_awaited_once()
+    assert sender._record.call_count == 3
+
+
+def test_trade_reads_are_bounded_on_both_sides():
+    sender, _channel = digest_sender()
+    sender._read_batch.return_value = None
+    with patch.object(Config, "TRADES_CHANNEL_ID", 1):
+        asyncio.run(sender.tick(datetime(2026, 10, 16, 10, 0)))
+    assert sender.poliswag.site_db.units[0][2] == {
+        "read_timeout": 15,
+        "max_statement_time": 10,
+    }

@@ -20,6 +20,9 @@ from modules.config import Config
 from modules.pokemon_sprites import LARGE_SPRITE_BASE, pokemon_sprite_url
 
 DIGEST_HOUR = 9
+# Trade reads: the server stops a slow statement before the client gives up,
+# so no abandoned query keeps running. The other trade modules use these too.
+READ_LIMITS = {"read_timeout": 15, "max_statement_time": 10}
 # A longer list is a wall nobody reads anyway.
 _LINE_LIMIT = 12
 # One player adding forty Pokémon used to fill every line and push everyone
@@ -214,6 +217,8 @@ class TradeDigest:
         # The day today's digest is known to be out (None after a restart:
         # the database is asked once).
         self._done_on = None
+        # (cutoff, day) of a digest already posted whose watermark write failed.
+        self._unrecorded = None
 
     async def tick(self, now):
         if not Config.TRADES_CHANNEL_ID:
@@ -225,13 +230,21 @@ class TradeDigest:
             return
         self._disabled_logged = False
 
+        site_db = self.poliswag.site_db
+        if self._unrecorded is not None:
+            # Only the write is retried: the post is already out.
+            cutoff, day = self._unrecorded
+            await site_db.unit(self._record, cutoff)
+            self._unrecorded, self._done_on = None, day
+
         # Due once a day: nothing to ask the database before DIGEST_HOUR, nor
         # again once today's post is known to be out. Until 2026-11-11 this
         # opened a connection every minute of the day to learn that.
         if now.hour < DIGEST_HOUR or self._done_on == now.date():
             return
-        site_db = self.poliswag.site_db
-        batch = await site_db.unit(self._read_batch, now)
+        batch = await site_db.unit(
+            self._read_batch, now, **READ_LIMITS
+        )
         if batch is None:
             # Past the hour and still not due: the watermark is today's.
             self._done_on = now.date()
@@ -244,7 +257,9 @@ class TradeDigest:
                 embed=build_digest(batch["rows"]),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
+            self._unrecorded = (batch["cutoff"], now.date())
         await site_db.unit(self._record, batch["cutoff"])
+        self._unrecorded = None
         self._done_on = now.date()
 
     # The read and the watermark write are separate site_db units, each on
@@ -282,7 +297,7 @@ async def rows_since(site_db, days):
     scheduled run, and a preview must not consume a morning's news.
     `site_db` is the bot's handle for the site's schema (poliswag.site_db).
     """
-    return await site_db.unit(_read_rows_since, days)
+    return await site_db.unit(_read_rows_since, days, **READ_LIMITS)
 
 
 def _read_rows_since(db, days):

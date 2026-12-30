@@ -264,7 +264,11 @@ class TestUnitsOfWork:
             "_record_notices",
             "_advance_watermark",
         ]
-        assert all(options == {} for _work, _args, options in handle.units)
+        # Only the reads are bounded on the server; the writes keep the defaults.
+        assert [options for _work, _args, options in handle.units] == [
+            {"read_timeout": 15, "max_statement_time": 10} if work.__name__ in ("_read_batch", "_holders") else {}
+            for work, _args, _options in handle.units
+        ]
         assert handle.units[-1][1] == ("c",)
 
     def test_a_first_run_reads_then_initialises_in_its_own_unit(self):
@@ -322,7 +326,7 @@ class TestInitialiseAndAdvance:
     def test_advance_moves_the_watermark(self):
         ta = announcer()
         db = fake_db([None])
-        ta._advance(db, "2026-09-21 10:00:00")
+        ta._advance_watermark(db, "2026-09-21 10:00:00")
         sql, params = db._cursor.executed[0]
         assert "last_trade_notice_at" in sql
         assert params == ("2026-09-21 10:00:00",)
@@ -388,13 +392,13 @@ class TestTickFirstAndEmptyRuns:
             "initialise": False,
             "connections": [],
         }
-        ta._advance = MagicMock()
+        ta._advance_watermark = MagicMock()
         channel = MagicMock()
         channel.send = AsyncMock()
         ta.poliswag.get_channel.return_value = channel
         with patch.object(Config, "TRADES_CHANNEL_ID", 1):
             asyncio.run(ta.tick())
-        ta._advance.assert_called_once_with(
+        ta._advance_watermark.assert_called_once_with(
             ta.poliswag.site_db.connection, "2026-09-21 10:00:00"
         )
         channel.send.assert_not_called()

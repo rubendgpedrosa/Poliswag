@@ -136,6 +136,8 @@ def _split_weekly_description(text, limit=_WEEKLY_DESCRIPTION_LIMIT):
 class EventNotices:
     def __init__(self, poliswag):
         self.poliswag = poliswag
+        # Events already posted whose acknowledgement is not written yet.
+        self._unacked = {}
 
     async def send_change_notifications(self, channel, changed, acknowledge=False):
         """Acknowledge each successful message, leaving failed batches retryable.
@@ -143,6 +145,18 @@ class EventNotices:
         Manual previews use acknowledge=False. Discord acceptance and the DB
         update cannot be atomic: a crash between them may still cause a repeat.
         """
+        if acknowledge and self._unacked:
+            # Only the write is retried: these posts are already out.
+            posted = set(self._unacked)
+            await self._flush_acks()
+            changed = {
+                kind: [
+                    event
+                    for event in changed[kind]
+                    if self._ack_key(event, kind == "ended") not in posted
+                ]
+                for kind in ("ended", "started")
+            }
         if changed["ended"]:
             panels, summaries, groups = [], [], []
             for event in changed["ended"]:
@@ -189,14 +203,22 @@ class EventNotices:
                 acknowledge=acknowledge,
             )
 
+    @staticmethod
+    def _ack_key(event, is_end):
+        return (event["name"], str(event["end" if is_end else "start"]), is_end)
+
     async def _ack_events(self, events, is_end):
         for event in events:
-            date = datetime.datetime.fromisoformat(
-                str(event["end" if is_end else "start"])
-            )
+            self._unacked[self._ack_key(event, is_end)] = event
+        await self._flush_acks()
+
+    async def _flush_acks(self):
+        for key, event in list(self._unacked.items()):
+            _name, when, is_end = key
             await self.poliswag.event_manager.mark_event_notified(
-                event, date, is_end=is_end
+                event, datetime.datetime.fromisoformat(when), is_end=is_end
             )
+            del self._unacked[key]
 
     async def _send_event_batches(
         self, channel, header, embeds, groups, *, is_end, acknowledge

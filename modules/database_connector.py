@@ -100,7 +100,15 @@ class DatabaseConnector:
         """
         return await self._run_serialized(self._transaction_sync, statements)
 
-    async def unit(self, work, *args, read_timeout=5, dict_rows=True, autocommit=False):
+    async def unit(
+        self,
+        work,
+        *args,
+        read_timeout=5,
+        dict_rows=True,
+        autocommit=False,
+        max_statement_time=None,
+    ):
         """Run `work(connection, *args)` as one unit of work; return its result.
 
         For anything that is more than one statement on the shared
@@ -114,19 +122,28 @@ class DatabaseConnector:
         returns and rolled back when it raises. It is always closed
         afterwards: `work` must not keep it, or a cursor from it.
 
+        `max_statement_time` (seconds) makes the server stop a slow statement;
+        without it, one the client gave up on keeps running.
+
         This is the only way a module gets a connection. Nothing outside this
         file calls connect() (tests/test_database_access.py).
         """
+        extra = {}
+        if max_statement_time:
+            extra["init_command"] = (
+                f"SET SESSION max_statement_time={int(max_statement_time)}"
+            )
         return await asyncio.to_thread(
-            self._unit_sync, work, args, read_timeout, dict_rows, autocommit
+            self._unit_sync, work, args, read_timeout, dict_rows, autocommit, extra
         )
 
-    def _unit_sync(self, work, args, read_timeout, dict_rows, autocommit):
+    def _unit_sync(self, work, args, read_timeout, dict_rows, autocommit, extra):
         connection = connect(
             self.database,
             read_timeout=read_timeout,
             dict_rows=dict_rows,
             autocommit=autocommit,
+            **extra,
         )
         try:
             result = work(connection, *args)
