@@ -61,7 +61,7 @@ _IGNORED = re.compile(r"\s*!ignore(?:\s|$)", re.I)
 
 
 def is_ignored(content):
-    """"!ignore <text>" is a note the bot must not act on."""
+    """ "!ignore <text>" is a note the bot must not act on."""
     return bool(_IGNORED.match(content or ""))
 
 

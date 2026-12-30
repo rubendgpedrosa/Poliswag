@@ -501,5 +501,7 @@ class DeviceManager(LoggingMixin):
             return True
 
         return bool(
-            await outbox_for(self.poliswag).deliver("card", f"device:{key or message}", send)
+            await outbox_for(self.poliswag).deliver(
+                "card", f"device:{key or message}", send
+            )
         )

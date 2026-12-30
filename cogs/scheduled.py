@@ -869,9 +869,7 @@ class Scheduled(commands.Cog):
 
         async def status_and_recovery():
             scanner = self.poliswag.scanner_status
-            await scanner.rename_voice_channels(
-                await scanner.get_workers_with_issues()
-            )
+            await scanner.rename_voice_channels(await scanner.get_workers_with_issues())
 
         # None of the three may skip the others; the first failure is raised
         # afterwards, for the runner to record.

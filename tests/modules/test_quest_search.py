@@ -1393,9 +1393,7 @@ class TestFenceTestOnlyForMatches:
 
 class TestAddWithIndex:
     def test_same_groups_as_without_an_index(self, qs):
-        stops = [
-            _stardust_stop(f"S{i % 7}", title=f"quest_{i % 3}") for i in range(60)
-        ]
+        stops = [_stardust_stop(f"S{i % 7}", title=f"quest_{i % 3}") for i in range(60)]
         plain, indexed, index = [], [], {}
         for stop in stops:
             qs.add_quest_to_found_quests(plain, stop)

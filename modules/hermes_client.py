@@ -338,9 +338,7 @@ class HermesClient:
         failures = 0
         while loop.time() < deadline:
             try:
-                data = await self._json(
-                    session, "GET", f"/v1/runs/{run_id}", retries=2
-                )
+                data = await self._json(session, "GET", f"/v1/runs/{run_id}", retries=2)
             except _Transient:
                 failing_since = failing_since or loop.time()
                 if loop.time() - failing_since >= self.OUTAGE_TOLERANCE:

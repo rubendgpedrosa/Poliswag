@@ -250,7 +250,6 @@ class TestGenericQuestCmd:
         # "batalha" is a known but inactive registry row: no quest search runs.
         cog.poliswag.quest_search.find_quest_by_search_keyword.assert_not_called()
 
-
     async def test_the_mention_goes_in_the_description_and_long_words_are_cut(
         self, cog
     ):

@@ -1,7 +1,6 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
-
 from unittest.mock import AsyncMock
 
 import pytest

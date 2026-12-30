@@ -172,9 +172,7 @@ class Hermes(commands.Cog):
         # and shows the outcome as before.
         delivered = False
         try:
-            delivered = await self.respond(
-                ctx, reply, footer=progress.summary(outcome)
-            )
+            delivered = await self.respond(ctx, reply, footer=progress.summary(outcome))
         finally:
             await status.finish(outcome, remove=delivered)
         if run_id is not None and delivered:
@@ -506,7 +504,8 @@ class _RecoveredContext:
     def __init__(self, channel):
         self.channel = channel
 
-    async def reply(self, *, mention_author=False, **kwargs):
+    async def reply(self, **kwargs):
+        kwargs.pop("mention_author", None)
         return await self.channel.send(**kwargs)
 
 

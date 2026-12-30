@@ -147,7 +147,10 @@ async def notify_owner(
         message = await user.send(embed=status_embed(title, text, color=color))
     except (discord.HTTPException, aiohttp.ClientError, TimeoutError, OSError) as error:
         log_delivery_failure(
-            poliswag, "Owner alert", f'Owner alert "{title}": Discord delivery failed', error
+            poliswag,
+            "Owner alert",
+            f'Owner alert "{title}": Discord delivery failed',
+            error,
         )
         return False
     log_delivery_ok(poliswag, "Owner alert")

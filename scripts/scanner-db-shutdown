@@ -7,13 +7,13 @@ import fcntl
 import gzip
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 STATE_DIR = Path("/var/lib/scanner-update")
 BACKUP_DIR = Path("/root/backups/scanner-database-updates")

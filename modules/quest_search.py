@@ -604,9 +604,7 @@ class QuestSearch:
 
             elif reward_type == 4:  # Candies
                 if amount and pokemon_id and "pokemon" in masterfile:
-                    pokemon_data = masterfile["pokemon"].get(
-                        str(pokemon_id), None
-                    )
+                    pokemon_data = masterfile["pokemon"].get(str(pokemon_id), None)
                     if isinstance(pokemon_data, dict) and "name" in pokemon_data:
                         group_data["reward_text"] = (
                             f"{amount} {pokemon_data['name']} Candy"
@@ -616,9 +614,7 @@ class QuestSearch:
 
             elif reward_type == 7:  # Pokemon
                 if pokemon_id and "pokemon" in masterfile:
-                    pokemon_data = masterfile["pokemon"].get(
-                        str(pokemon_id), None
-                    )
+                    pokemon_data = masterfile["pokemon"].get(str(pokemon_id), None)
                     if isinstance(pokemon_data, dict) and "name" in pokemon_data:
                         group_data["reward_text"] = pokemon_data["name"]
                     elif isinstance(pokemon_data, str):
