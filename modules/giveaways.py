@@ -144,6 +144,14 @@ def find_emoji(text):
     return match.group(0) if match else None
 
 
+def same_emoji(first, second):
+    """O mesmo emoji personalizado, pelo id: o nome pode mudar entretanto."""
+    ids = [re.search(r":(\d{15,21})>$", str(e)) for e in (first, second)]
+    if all(ids):
+        return ids[0].group(1) == ids[1].group(1)
+    return str(first) == str(second)
+
+
 def unix(moment):
     """Segundos unix de um DATETIME UTC lido da base de dados."""
     return int(moment.replace(tzinfo=timezone.utc).timestamp())
@@ -223,10 +231,17 @@ def pick(candidates, count, exclude=(), avoid=()):
     só sai outra vez se não houver mais ninguém."""
     excluded = set(exclude)
     available = [c for c in candidates if c not in excluded]
-    fresh = [c for c in available if c not in set(avoid)]
-    if len(fresh) >= min(count, len(available)):
-        available = fresh
-    return secrets.SystemRandom().sample(available, min(count, len(available)))
+    avoided = set(avoid)
+    chosen = []
+    # Primeiro todos os novos; quem está a sair só preenche o que faltar.
+    for group in (
+        [c for c in available if c not in avoided],
+        [c for c in available if c in avoided],
+    ):
+        chosen += secrets.SystemRandom().sample(
+            group, min(count - len(chosen), len(group))
+        )
+    return chosen
 
 
 def show(entry):

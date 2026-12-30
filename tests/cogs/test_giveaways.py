@@ -788,3 +788,31 @@ async def test_captures_come_from_the_command_the_reply_and_the_links():
     assert len(images) == 1 and "Não consegui abrir" in problems[0]
     # The announcement itself is never read as a capture.
     assert await cog._images(_command(), LINK, _row()) == ([], [])
+
+
+def test_pick_takes_every_new_person_before_anyone_leaving():
+    for _ in range(100):
+        drawn = giveaways.pick([1, 2, 3, 4], 3, avoid=[1, 2, 3])
+        assert 4 in drawn and len(set(drawn)) == 3
+
+
+async def test_a_wrong_link_does_not_fall_back_to_the_only_giveaway():
+    cog, bot, _, _ = _cog([], recent=[_row()])
+    ctx = _command()
+    await cog.cancelar.callback(cog, ctx, texto="https://discord.com/channels/1/2/3")
+    assert "Sorteio não encontrado" in _said(ctx)
+    bot.db.execute_query_to_database.assert_not_awaited()
+
+
+async def test_a_renamed_emoji_still_counts():
+    cog, _, message, _ = _cog([_user(1)])
+    message.reactions[1].emoji = "<:pikanovo:596741274178945036>"
+    _, ids, _ = await cog.participants(_row())
+    assert ids == [1]
+
+
+def test_a_name_inside_another_word_is_not_replaced():
+    assert cog_module._who_to_replace(_ctx(), "Mariana", ["Ana", "Rui"]) is None
+    assert cog_module._who_to_replace(_ctx(), "scooby jew", ["ScoobyJew", "Rui"]) == [
+        "ScoobyJew"
+    ]

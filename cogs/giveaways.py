@@ -23,6 +23,7 @@ novo.
 """
 
 import io
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -166,7 +167,12 @@ class Giveaways(commands.Cog):
         {discord_id: [nomes no Discord]}, para comparar com o Campfire."""
         message = message or await self._message(row)
         reaction = next(
-            (r for r in message.reactions if str(r.emoji) == row["emoji"]), None
+            (
+                r
+                for r in message.reactions
+                if giveaways.same_emoji(r.emoji, row["emoji"])
+            ),
+            None,
         )
         if reaction is None:
             return message, [], {}
@@ -628,10 +634,14 @@ class Giveaways(commands.Cog):
 
     # --- commands --------------------------------------------------------
 
-    async def _target(self, ctx, text, wanted, latest=False, quiet=False):
+    async def _target(
+        self, ctx, text, wanted, latest=False, quiet=False, any_link=False
+    ):
         """A linha visada: link no texto, a mensagem a que se responde, ou o
         único sorteio ativo. `wanted(row)` diz que linhas servem; com
-        `latest`, entre várias fica a mais recente."""
+        `latest`, entre várias fica a mais recente. Um link que não é de um
+        sorteio não passa ao "único", salvo com `any_link` (o link das
+        capturas do Campfire)."""
         links = giveaways.parse_links(text)
         reference = getattr(ctx.message, "reference", None)
         candidates = [m for _, m in links]
@@ -653,7 +663,7 @@ class Giveaways(commands.Cog):
         rows = [
             r
             for r in await db.get_data_from_database(giveaways.RECENT_SQL) or []
-            if wanted(r)
+            if wanted(r) and (any_link or not links)
         ]
         if len(rows) == 1 or (rows and latest):
             return rows[0]
@@ -962,6 +972,7 @@ class Giveaways(commands.Cog):
             texto,
             lambda r: r["status"] == "open" or giveaways.in_review(r),
             quiet=True,
+            any_link=True,
         )
         if texto.strip().lower().startswith("limpar"):
             if row is None:
@@ -1102,13 +1113,15 @@ def _who_to_replace(ctx, texto, winners):
     if not winners:
         return []
     mentioned = [u.id for u in getattr(ctx.message, "mentions", []) or []]
-    words = giveaways.name_key(giveaways._LINK.sub("", texto or ""))
+    words = giveaways._LINK.sub("", texto or "").casefold()
     named = []
     # O nome mais comprido primeiro, e sai do texto: "Mariana" não é também "Ana".
     for name in sorted((w for w in winners if isinstance(w, str)), key=len)[::-1]:
-        if giveaways.name_key(name) in words:
+        # O nome inteiro (com ou sem espaços), não um pedaço de outra palavra.
+        letters = r"\s*".join(map(re.escape, giveaways.name_key(name)))
+        words, found = re.subn(rf"(?<!\w){letters}(?!\w)", " ", words, count=1)
+        if found:
             named.append(name)
-            words = words.replace(giveaways.name_key(name), " ", 1)
     chosen = [w for w in winners if w in mentioned or w in named]
     if chosen:
         return chosen
