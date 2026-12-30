@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from modules import scan_areas
+from modules import public_map_context, scan_areas
 from modules.public_map_context import PublicMapContext, _integer
 
 
@@ -243,7 +243,7 @@ async def test_quests_use_fixed_columns_and_alternative_counterparts():
         assert "_expiry > UNIX_TIMESTAMP()" in query
         assert "lat BETWEEN %s AND %s" in query and "lon BETWEEN %s AND %s" in query
         assert "_pokemon_id IN (%s)" in query
-        assert "SELECT *" not in query and "LIMIT 20" in query
+        assert "SELECT *" not in query and "LIMIT 21" in query
         assert params == (*sql_box(), 149)
         assert "quest_rewards" not in query
     items = snapshot["sections"][0]["items"]
@@ -473,3 +473,34 @@ async def test_places_match_names_with_fixed_parameterized_queries():
         }
     ]
     assert len(seen) == 2
+
+
+def test_recognize_compiles_no_pattern_for_absent_species(monkeypatch):
+    names = {str(i): f"Especie{i}x" for i in range(1, 1026)}
+    context = PublicMapContext(None, names)
+    searched = []
+    real = public_map_context.re.search
+
+    def search(pattern, text):
+        searched.append(pattern)
+        return real(pattern, text)
+
+    monkeypatch.setattr(public_map_context.re, "search", search)
+    assert context.recognize("onde há Especie7x agora?") == [(7, "Especie7x")]
+    assert len(searched) == 1
+
+
+@pytest.mark.parametrize("full", ["quest", "alternative_quest"])
+async def test_one_cut_quest_query_marks_the_snapshot_truncated(full):
+    class Rows:
+        async def get_data_from_database(self, query, params=None):
+            if ("alternative_quest" in query) != (full == "alternative_quest"):
+                return []
+            assert "LIMIT 21" in query
+            row = {"name": "s", "lat": 39.74, "lon": -8.8, f"{full}_reward_type": 3}
+            row[f"{full}_expiry"] = future()
+            return [dict(row) for _ in range(21)]
+
+    section = await PublicMapContext(Rows(), {})._quests([], [])
+    assert section["truncated"] is True
+    assert len(section["items"]) == 20
