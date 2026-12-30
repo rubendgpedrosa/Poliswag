@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
 import discord
 import pytest
 
@@ -157,6 +158,19 @@ class TestBoardMessage:
         world.channel.get_partial_message = good
         await board.tick()
         assert len(world.edits) == 1
+
+    async def test_a_network_error_in_one_zone_does_not_stop_the_others(
+        self, world, monkeypatch
+    ):
+        channels = {"leiria": 98, "marinha": 99}
+        monkeypatch.setattr(Config, "RAID_BOARD_CHANNELS", channels)
+        broken = MagicMock(id=98)
+        broken.send = AsyncMock(side_effect=aiohttp.ClientError("reset"))
+        board = world.new_board()
+        board.poliswag.get_channel = {98: broken, 99: world.channel}.get
+        with pytest.raises(aiohttp.ClientError):
+            await board.tick()
+        assert board._messages == {"marinha": 501}
 
     async def test_only_the_configured_zones(self, world, monkeypatch):
         channels = {"marinha": 98, "leiria": 99, "nada": 97}
@@ -432,6 +446,31 @@ class TestMove:
 
 
 class TestKeep:
+    async def test_the_groups_are_kept_while_the_scanner_is_down(self, world):
+        board = world.new_board()
+        group = await board.open(KEY, _person())
+        edit = world.threads[group.thread].edit
+        raid_feed.read_raids.side_effect = RuntimeError("scanner down")
+        world.clock.time.return_value = raid().end + 1800
+        sent, edits = len(world.sent), len(world.edits)
+        with pytest.raises(RuntimeError, match="scanner down"):
+            await board.tick()
+        edit.assert_awaited_once_with(archived=True, locked=True)
+        assert not board.groups
+        # The zone messages are not redrawn from stale raids.
+        assert (len(world.sent), len(world.edits)) == (sent, edits)
+
+    async def test_a_network_error_does_not_stop_the_other_groups(self, world):
+        board = world.new_board()
+        first = await board.open(KEY, _person())
+        second = await board.open(egg().key, _person())
+        world.clock.time.return_value = egg().end + 1800
+        world.raids = []
+        world.threads[first.thread].edit.side_effect = aiohttp.ClientError("reset")
+        await board.tick()
+        assert list(board.groups) == [first.thread]
+        world.threads[second.thread].edit.assert_awaited_once()
+
     async def test_an_egg_that_opens_shows_its_boss(self, world):
         board = world.new_board()
         group = await board.open(egg().key, _person())

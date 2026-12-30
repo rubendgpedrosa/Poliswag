@@ -5,10 +5,15 @@ from datetime import datetime, timedelta
 
 from modules.http_client import fetch_data
 from modules.locale_pt import MONTH_NAMES, PT_MONTHS_SHORT
+from modules.utility import FailureStreak, describe_error
 
 # LeekDuck's scraped source rarely changes within a 15-minute window; hitting
 # it every minute is wasted load on both our DB and their CDN.
 FETCH_EVENTS_INTERVAL_SECONDS = 900
+# After a failed fetch: wait this long, and report an outage as an error only
+# when it outlives this many attempts (most are one timeout or DNS miss).
+FETCH_EVENTS_RETRY_SECONDS = 300
+FETCH_EVENTS_ERROR_AFTER = 3
 # Ended events older than this are deleted. Nothing reads past events beyond
 # the end-of-event notice, and ScrapedDuck stops listing an event long before
 # this, so a pruned one is never re-inserted and announced again.
@@ -20,6 +25,8 @@ class EventManager:
         self.poliswag = poliswag
         self.events = None
         self._last_events_fetch = 0.0
+        self._retry_events_at = 0.0
+        self._fetch_failures = FailureStreak(FETCH_EVENTS_ERROR_AFTER)
         self.event_colors = {
             "community-day": 0xFF9D00,  # Orange
             "spotlight-hour": 0xFFD700,  # Gold
@@ -31,26 +38,50 @@ class EventManager:
         }
 
     async def fetch_events(self):
+        """Refresh the stored calendar from the feed.
+
+        A failure is logged here, not raised: the stored calendar stays in
+        use, and the scheduler would log a traceback for it every time.
+        """
         now = time.time()
         if now - self._last_events_fetch < FETCH_EVENTS_INTERVAL_SECONDS:
             return
-
-        response = await fetch_data("events", log_fn=self.poliswag.utility.log_to_file)
-        if response is None:
-            raise RuntimeError("Failed to fetch events from API")
+        if now < self._retry_events_at:
+            return
 
         try:
-            self.events = (
-                json.loads(response) if isinstance(response, str) else response
-            )
-            if await self.process_and_store_events() is False:
-                raise RuntimeError(
-                    "Event ingestion incomplete; retaining stored calendar"
-                )
-            await self.prune_old_events()
-            self._last_events_fetch = now
+            await self._ingest_events()
         except Exception as e:
-            raise RuntimeError(f"Error processing events: {e}") from e
+            self._retry_events_at = now + FETCH_EVENTS_RETRY_SECONDS
+            level = "ERROR" if self._fetch_failures.fail() else "WARNING"
+            self.poliswag.utility.log_to_file(
+                f"Events fetch failed ({self._fetch_failures.count} in a row), "
+                f"keeping the stored calendar: {describe_error(e)}",
+                level,
+            )
+            return
+
+        if self._fetch_failures.count:
+            self.poliswag.utility.log_to_file(
+                f"Events fetch recovered after {self._fetch_failures.count} failures"
+            )
+        self._fetch_failures.reset()
+        self._last_events_fetch = now
+
+    async def _ingest_events(self):
+        # fetch_data says why it failed only through its log function: keep
+        # the reason for the one message above.
+        causes = []
+        response = await fetch_data(
+            "events", log_fn=lambda message, level="ERROR": causes.append(message)
+        )
+        if response is None:
+            raise RuntimeError("; ".join(causes) or "No response from the events feed")
+
+        self.events = json.loads(response) if isinstance(response, str) else response
+        if await self.process_and_store_events() is False:
+            raise RuntimeError("Event ingestion incomplete")
+        await self.prune_old_events()
 
     async def prune_old_events(self):
         await self.poliswag.db.execute_query_to_database(
@@ -169,7 +200,7 @@ class EventManager:
                 complete = False
                 self.poliswag.utility.log_to_file(
                     f"Error storing event {event.get('name', 'unknown')}: {str(e)}",
-                    "ERROR",
+                    "WARNING" if self._fetch_failures.count else "ERROR",
                 )
 
         if not complete:
@@ -261,13 +292,15 @@ class EventManager:
         local-time listing and the in-game 10:00 one: "Halloween 2026 Part I"
         at 00:00 and at 10:00), which announced it twice, hours apart. Its
         start is announced at the earliest copy and its end at the latest;
-        the others are suppressed without being posted.
+        the others are suppressed without being posted. A copy the feed adds
+        after one of them was announced is suppressed too.
         """
         names = sorted({e["name"] for e in started + ended})
         if not names:
             return started, ended
         rows = await self.poliswag.db.get_data_from_database(
-            f"SELECT name, start, end FROM event WHERE name IN ({', '.join(['%s'] * len(names))})",
+            "SELECT name, start, end, notification_date, notification_end_date "
+            f"FROM event WHERE name IN ({', '.join(['%s'] * len(names))})",
             params=tuple(names),
         )
         return drop_twins(started, ended, rows or [])
@@ -352,12 +385,13 @@ class EventManager:
 
     def get_event_type_key(self, event_type):
         event_type = event_type.lower()
-        if "community" in event_type or "day" in event_type:
+        # "raid" first: "raid-day" and "raid-hour" are raids, not the other two.
+        if "raid" in event_type:
+            return "raid-day"
+        elif "community" in event_type or "day" in event_type:
             return "community-day"
         elif "spotlight" in event_type or "hour" in event_type:
             return "spotlight-hour"
-        elif "raid" in event_type:
-            return "raid-day"
         elif "battle" in event_type or "league" in event_type:
             return "go-battle"
         elif "research" in event_type:
@@ -427,20 +461,19 @@ class EventManager:
             if row["name"] not in by_name:
                 by_name[row["name"]] = row
 
-        # Then deduplicate by (start, end, event_type), preferring specific over generic names
+        # Then per (start, end, event_type): a generic name ("October ...")
+        # gives way to the specific ones. Specific names all stay: the 5-star,
+        # Mega and Shadow rotations normally change together.
         by_slot = {}
         for row in by_name.values():
             slot_key = (str(row["start"]), str(row["end"]), row["event_type"])
-            if slot_key not in by_slot:
-                by_slot[slot_key] = row
-            else:
-                existing = by_slot[slot_key]
-                if is_generic_name(existing["name"]) and not is_generic_name(
-                    row["name"]
-                ):
-                    by_slot[slot_key] = row
+            by_slot.setdefault(slot_key, []).append(row)
 
-        return list(by_slot.values())
+        events = []
+        for slot in by_slot.values():
+            specific = [row for row in slot if not is_generic_name(row["name"])]
+            events.extend(specific or slot[:1])
+        return events
 
     def get_event_link(self, event):
         if event.get("link") and "leekduck.com" in event.get("link"):
@@ -473,11 +506,16 @@ class EventManager:
 def drop_twins(started, ended, rows):
     """`started` and `ended` without the copies of a same-named event whose
     time overlaps theirs: a start only from the earliest copy, an end only
-    from the latest, and one per name in a batch. `rows` are every stored
-    event with those names. Times compare as "YYYY-MM-DD HH:MM:SS" text."""
-    spans = {}
+    from the latest, and one per name in a batch; none at all once an
+    overlapping copy was announced. `rows` are every stored event with those
+    names. Times compare as "YYYY-MM-DD HH:MM:SS" text."""
+    spans, announced = {}, {"notification_date": set(), "notification_end_date": set()}
     for row in rows:
-        spans.setdefault(row["name"], []).append((str(row["start"]), str(row["end"])))
+        span = (str(row["start"]), str(row["end"]))
+        spans.setdefault(row["name"], []).append(span)
+        for marker, marked in announced.items():
+            if row.get(marker):
+                marked.add((row["name"], span))
 
     def twins(event):
         me = (str(event["start"]), str(event["end"]))
@@ -487,11 +525,13 @@ def drop_twins(started, ended, rows):
             if t != me and t[0] < me[1] and me[0] < t[1]
         ]
 
-    def keep(events, is_first):
+    def keep(events, is_first, marker):
         kept, seen = [], set()
         for event in events:
             me, others = twins(event)
             if event["name"] in seen or not is_first(me, others):
+                continue
+            if any((event["name"], t) in announced[marker] for t in others):
                 continue
             seen.add(event["name"])
             kept.append(event)
@@ -503,4 +543,7 @@ def drop_twins(started, ended, rows):
     def latest(me, others):
         return not any((t[1], t[0]) > (me[1], me[0]) for t in others)
 
-    return keep(started, earliest), keep(ended, latest)
+    return (
+        keep(started, earliest, "notification_date"),
+        keep(ended, latest, "notification_end_date"),
+    )

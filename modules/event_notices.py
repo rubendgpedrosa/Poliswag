@@ -199,7 +199,7 @@ class EventNotices:
             )
 
     async def _send_event_batches(
-        self, channel, header, embeds, groups, plain, *, is_end, acknowledge
+        self, channel, header, embeds, groups, *, is_end, acknowledge
     ):
         offset = 0
         first = True
@@ -226,7 +226,7 @@ class EventNotices:
                 )
             if acknowledge:
                 events = [event for group in groups[offset:end] for event in group]
-                await self._ack_events((plain if first else []) + events, is_end=is_end)
+                await self._ack_events(events, is_end=is_end)
             first = False
             offset = end
 
@@ -304,7 +304,6 @@ class EventNotices:
             f"**{heading}**",
             await text_cards(),
             groups,
-            [],
             is_end=is_end,
             acknowledge=acknowledge,
         )

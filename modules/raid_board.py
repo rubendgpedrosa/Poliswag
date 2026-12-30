@@ -34,6 +34,8 @@ CLOSE_AFTER = 1800
 _RENAMES, _RENAME_WINDOW = 2, 600
 _RENAME_TIMEOUT = 15
 _SILENT = discord.AllowedMentions.none()
+# A request to Discord fails with its own errors or with the network's.
+_DISCORD_ERRORS = (discord.HTTPException, aiohttp.ClientError, OSError)
 # Art that did not load is tried again after this: a short failure of the network
 # must not leave a boss without its picture until the next start.
 ART_RETRY = 1800
@@ -114,16 +116,22 @@ class RaidBoard(LoggingMixin):
                 self._log("RAID_BOARD_CHANNELS is unset; raid board disabled", "INFO")
                 self._disabled_logged = True
             return
-        await self.refresh()
-        await self._load_emojis()
+        failure = None
+        try:
+            await self.refresh()
+        except Exception as error:
+            failure = error  # the groups do not need the scanner's database
+        else:
+            await self._load_emojis()
         async with self._groups_lock:
             for group in list(self.groups.values()):
                 await self._keep(group)
-        failure = None
+        if failure:
+            raise failure  # no redraw of the zones from stale raids
         for area in self.areas():
             try:
                 await self.show(area)
-            except discord.HTTPException as error:
+            except _DISCORD_ERRORS as error:
                 failure = error  # the other zones still get their update
         if failure:
             raise failure
@@ -517,7 +525,7 @@ class RaidBoard(LoggingMixin):
             await self._draw_card(group)
             await self._rename(group)
             await self._read_chat(group)
-        except discord.HTTPException as error:
+        except _DISCORD_ERRORS as error:
             self._log(f"Raid group {group.thread} failed: {error}")
 
     async def _read_chat(self, group):

@@ -425,6 +425,30 @@ class TestRotationSummary:
         assert params[-2:] == (5, 8)
 
     @pytest.mark.parametrize(
+        "title, named, other",
+        [
+            ("Mewtwo", "mewtwo", "mew"),
+            ("Porygon-Z", "porygon-z", "porygon"),
+            ("Porygon2", "porygon2", "porygon"),
+        ],
+    )
+    async def test_a_name_inside_the_boss_name_is_not_counted(
+        self, event_stats, title, named, other
+    ):
+        event_stats.poliswag.quest_search.pokemon_name_map.update(
+            {"150": named, "151": other}
+        )
+        event_stats.poliswag.scanner_db.get_data_from_database = AsyncMock(
+            return_value=[
+                _rot("Leiria", 5, 150, "2026-09-18", 100),
+                _rot("Leiria", 5, 151, "2026-09-18", 40),
+            ]
+        )
+        event = _event("raid-battles", f"{title} in 5-star Raid Battles")
+        card = (await event_stats.get_summary(event)).card
+        assert card.hero == 100
+
+    @pytest.mark.parametrize(
         "tier, levels",
         [
             ("5-star Raid Battles", (5, 8)),
