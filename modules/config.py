@@ -22,6 +22,11 @@ _REQUIRED_ENV_VARS = (
 )
 
 
+def _env_int(name, default=0):
+    """An integer setting; unset and `NAME=` both mean `default`."""
+    return int(os.environ.get(name, "").strip() or default)
+
+
 class Config:
     # Small JSON state that has to survive a restart (modules/state_store.py
     # and the *_STATE / *_FILE paths below). Git-ignored and bind-mounted like
@@ -33,7 +38,11 @@ class Config:
     )
     # Discord
     DISCORD_API_KEY = os.environ.get("DISCORD_API_KEY")
-    ADMIN_USERS_IDS = os.environ.get("ADMIN_USERS_IDS", "").split(",")
+    ADMIN_USERS_IDS = [
+        part.strip()
+        for part in os.environ.get("ADMIN_USERS_IDS", "").split(",")
+        if part.strip()
+    ]
     # PoliSnatch's game-status endpoint, polled for a new game build
     # (cogs/scheduled.py). The submit key it authenticates with is read per
     # call by modules/polisnatch_api.py (POLISNATCH_JOBS_KEY or its file), so
@@ -45,7 +54,7 @@ class Config:
     POLISNATCH_UPDATE_STATE_FILE = os.environ.get(
         "POLISNATCH_UPDATE_STATE_FILE", f"{STATE_DIR}/polisnatch-update-state.json"
     )
-    MY_ID = int(os.environ.get("MY_ID", "0"))
+    MY_ID = _env_int("MY_ID")
     # Apoio por MB Way (!mbway). Free text so the owner can change the
     # wording, not just the number, without touching code; empty means the
     # command points at the Revolut link instead. Never committed.
@@ -75,13 +84,13 @@ class Config:
     ).lower() in ("true", "1", "yes")
 
     # Channels
-    QUEST_CHANNEL_ID = int(os.environ.get("QUEST_CHANNEL_ID", "0"))
-    CONVIVIO_CHANNEL_ID = int(os.environ.get("CONVIVIO_CHANNEL_ID", "0"))
-    MOD_CHANNEL_ID = int(os.environ.get("MOD_CHANNEL_ID", "0"))
-    ACCOUNTS_CHANNEL_ID = int(os.environ.get("ACCOUNTS_CHANNEL_ID", "0"))
-    TRADES_CHANNEL_ID = int(os.environ.get("TRADES_CHANNEL_ID", "0"))
+    QUEST_CHANNEL_ID = _env_int("QUEST_CHANNEL_ID")
+    CONVIVIO_CHANNEL_ID = _env_int("CONVIVIO_CHANNEL_ID")
+    MOD_CHANNEL_ID = _env_int("MOD_CHANNEL_ID")
+    ACCOUNTS_CHANNEL_ID = _env_int("ACCOUNTS_CHANNEL_ID")
+    TRADES_CHANNEL_ID = _env_int("TRADES_CHANNEL_ID")
     # New Pokéstops and Gyms (modules/fort_watcher.py); 0 = off.
-    NEW_FORTS_CHANNEL_ID = int(os.environ.get("NEW_FORTS_CHANNEL_ID", "0"))
+    NEW_FORTS_CHANNEL_ID = _env_int("NEW_FORTS_CHANNEL_ID")
     # The raid board (modules/raid_board.py): the channel of each zone, as
     # "leiria:<channel id>,marinha:<channel id>". Empty turns it off.
     RAID_BOARD_CHANNELS = {
@@ -95,20 +104,20 @@ class Config:
     # Honeypot channel: real members have no reason to post here, so anyone
     # who does is almost certainly a spam bot indiscriminately posting into
     # every channel it can see. See cogs/moderation.py.
-    TRAP_CHANNEL_ID = int(os.environ.get("TRAP_CHANNEL_ID", "0"))
+    TRAP_CHANNEL_ID = _env_int("TRAP_CHANNEL_ID")
     # Announcements channel holding the !eventpanel opt-in message, and the
     # permanent Eventos role it grants. The event's own channel is not
     # configured -- it is written straight into the panel copy in
     # cogs/event_panel.py, which is edited per event anyway.
-    EVENT_PANEL_CHANNEL_ID = int(os.environ.get("EVENT_PANEL_CHANNEL_ID", "0"))
-    EVENTS_ROLE_ID = int(os.environ.get("EVENTS_ROLE_ID", "0"))
+    EVENT_PANEL_CHANNEL_ID = _env_int("EVENT_PANEL_CHANNEL_ID")
+    EVENTS_ROLE_ID = _env_int("EVENTS_ROLE_ID")
     # The combined map status channel. The env var name kept the first area's
     # name from before the areas were merged into one channel.
-    VOICE_CHANNEL_ID = int(os.environ.get("VOICE_CHANNEL_LEIRIA_ID", "0"))
+    VOICE_CHANNEL_ID = _env_int("VOICE_CHANNEL_LEIRIA_ID")
 
     # Database
     DB_HOST = os.environ.get("DB_HOST")
-    DB_PORT = int(os.environ.get("DB_PORT", "3306"))
+    DB_PORT = _env_int("DB_PORT", 3306)
     DB_USER = os.environ.get("DB_USER")
     DB_PASSWORD = os.environ.get("DB_PASSWORD")
     DB_POLISWAG = os.environ.get("DB_POLISWAG")
@@ -133,7 +142,7 @@ class Config:
     ENV = os.environ.get("ENV", "DEV")
     IS_PRODUCTION = ENV == "PRODUCTION"
     # Where the Known Issues watcher posts; unset = the owner's DM (2026-11-23).
-    KNOWN_ISSUES_CHANNEL_ID = int(os.environ.get("KNOWN_ISSUES_CHANNEL_ID", "0") or 0)
+    KNOWN_ISSUES_CHANNEL_ID = _env_int("KNOWN_ISSUES_CHANNEL_ID")
 
     # Written after every pass of each scheduler loop; scripts/watchdog.sh on
     # the host restarts the container when it goes stale (bind-mounted).

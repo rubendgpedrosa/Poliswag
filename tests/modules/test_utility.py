@@ -393,6 +393,22 @@ class TestFindQuestScanningMessage:
         channel.history = MagicMock(return_value=_AsyncMessageIter([old]))
         assert await util.find_quest_scanning_message(channel) is None
 
+    async def test_an_embed_without_a_title_is_passed_over(self, util):
+        from datetime import timezone
+
+        now = datetime.now(timezone.utc)
+        summary = MagicMock(
+            author=util.poliswag.user, embeds=[MagicMock(title=None)], created_at=now
+        )
+        scan = MagicMock(
+            author=util.poliswag.user,
+            embeds=[MagicMock(title="SCAN DE QUESTS")],
+            created_at=now,
+        )
+        channel = MagicMock()
+        channel.history = MagicMock(return_value=_AsyncMessageIter([summary, scan]))
+        assert await util.find_quest_scanning_message(channel) is scan
+
     async def test_returns_none_when_author_differs(self, util):
         today = datetime.now().date()
         embed = MagicMock()

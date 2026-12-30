@@ -259,7 +259,7 @@ class Utility:
                 if (
                     message.author == self.poliswag.user
                     and message.embeds
-                    and "SCAN DE QUESTS" in message.embeds[0].title.upper()
+                    and "SCAN DE QUESTS" in (message.embeds[0].title or "").upper()
                     and message.created_at >= midnight
                 ):
                     return message
