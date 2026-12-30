@@ -871,3 +871,43 @@ class TestUpgradedSpawns:
         alerts.store.recipients.return_value = [recipient(), recipient(discord_id=222)]
         await scanner.tick(660)
         assert alerts.store.record_alert.await_count == 1
+
+
+def refused(status=500):
+    return discord.HTTPException(MagicMock(status=status, reason="x"), "no")
+
+
+class TestOneRefusedSend:
+    async def test_the_other_recipients_still_get_their_alert(self, alerts):
+        with_spawns(alerts, [spawn()])
+        alerts.store.recipients.return_value = [recipient(), recipient(discord_id=222)]
+        alerts.poliswag.get_channel.return_value.send = AsyncMock(
+            side_effect=refused(403)
+        )
+        alerts.store.recipients.return_value[0]["channel_id"] = 101
+        alerts.store.recipients.return_value[1]["channel_id"] = 102
+        await alerts._alert_spawns()
+        assert alerts.store.record_alert.await_count == 2
+        alerts.store.set_watermark.assert_awaited_once()
+        assert alerts.poliswag.utility.log_to_file.call_count >= 2
+
+    async def test_a_failed_link_notice_does_not_stop_the_next_one(self, alerts):
+        row = {"status": "linked", "trainer_name": "Faynn", "fail_reason": None}
+        alerts.store.unannounced.return_value = [
+            {**row, "discord_id": OWNER},
+            {**row, "discord_id": 222},
+        ]
+        alerts.user.send.side_effect = refused()
+        await alerts._announce_links()
+        # The failed one is tried again; the next is still handled.
+        alerts.store.mark_announced.assert_awaited_once_with(222)
+
+    async def test_a_failed_switch_off_notice_does_not_stop_the_next_one(self, alerts):
+        row = {"shiny_notify_discord": 0, "shiny_map": 1, "channel_id": None}
+        alerts.store.notification_changes.return_value = [
+            {**row, "discord_id": OWNER},
+            {**row, "discord_id": 222},
+        ]
+        alerts.user.send.side_effect = [refused(), None]
+        await alerts._confirm_notification_changes()
+        assert alerts.user.send.await_count == 2

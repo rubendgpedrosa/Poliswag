@@ -385,7 +385,15 @@ class ShinyAlerts:
                 if background:
                     prediction["background_label"] = rule["label"]
                     prediction["background_ends_at"] = rule["ends_at"]
-                await self._alert(recipient, prediction)
+                try:
+                    await self._alert(recipient, prediction)
+                except Exception as e:  # one refused send stops nobody else's
+                    done = False
+                    self.poliswag.utility.log_to_file(
+                        f"Shiny alert for {recipient['discord_id']} failed: "
+                        f"{type(e).__name__}: {e}",
+                        "ERROR",
+                    )
             if done:
                 rolled[spawn["id"]] = spawn["expire_timestamp"] or now + 3600
         self._rolled.update(rolled)
@@ -526,34 +534,51 @@ class ShinyAlerts:
                 continue
             if enabled:
                 continue
-            text = "As notificações de shinies no Discord foram desligadas."
-            if row["shiny_map"]:
-                text += " O teu mapa de shinies continua ativo."
-            text += " Podes voltar a ligá-las em Perfil e definições no Pokédex."
-            channel = (
-                self.poliswag.get_channel(int(row["channel_id"]))
-                if row.get("channel_id") and not row.get("channel_archived")
-                else None
-            )
-            if channel is None:
-                await self._dm(row["discord_id"], content=text)
-                continue
             try:
-                await channel.send(
-                    content=text, allowed_mentions=discord.AllowedMentions.none()
+                await self._confirm_switched_off(row)
+            except Exception as e:  # one refused send stops nobody else's
+                self.poliswag.utility.log_to_file(
+                    f"Shiny notice to {row['discord_id']} failed: "
+                    f"{type(e).__name__}: {e}",
+                    "ERROR",
                 )
-            except (discord.Forbidden, discord.NotFound):
-                await self._dm(row["discord_id"], content=text)
+
+    async def _confirm_switched_off(self, row):
+        text = "As notificações de shinies no Discord foram desligadas."
+        if row["shiny_map"]:
+            text += " O teu mapa de shinies continua ativo."
+        text += " Podes voltar a ligá-las em Perfil e definições no Pokédex."
+        channel = (
+            self.poliswag.get_channel(int(row["channel_id"]))
+            if row.get("channel_id") and not row.get("channel_archived")
+            else None
+        )
+        if channel is None:
+            await self._dm(row["discord_id"], content=text)
+            return
+        try:
+            await channel.send(
+                content=text, allowed_mentions=discord.AllowedMentions.none()
+            )
+        except (discord.Forbidden, discord.NotFound):
+            await self._dm(row["discord_id"], content=text)
 
     async def _announce_links(self):
         for row in await self.store.unannounced():
-            # Only the pilot's users hear from the bot about shinies. A link
-            # the owner made for someone else is closed without a word.
-            if row["discord_id"] in Config.SHINY_ALERT_USER_IDS:
-                await self._dm(row["discord_id"], content=link_message(row))
-            # Stamped even when the DM was refused, or it would be retried
-            # every minute for ever; `!shiny` still shows the status.
-            await self.store.mark_announced(row["discord_id"])
+            try:
+                # Only the pilot's users hear from the bot about shinies. A
+                # link the owner made for someone else is closed without a word.
+                if row["discord_id"] in Config.SHINY_ALERT_USER_IDS:
+                    await self._dm(row["discord_id"], content=link_message(row))
+                # Stamped even when the DM was refused, or it would be retried
+                # every minute for ever; `!shiny` still shows the status.
+                await self.store.mark_announced(row["discord_id"])
+            except Exception as e:  # any other failure: again next tick
+                self.poliswag.utility.log_to_file(
+                    f"Shiny link notice to {row['discord_id']} failed: "
+                    f"{type(e).__name__}: {e}",
+                    "ERROR",
+                )
 
     async def _dm(self, discord_id, **message):
         try:
