@@ -242,9 +242,7 @@ class TradeDigest:
         # opened a connection every minute of the day to learn that.
         if now.hour < DIGEST_HOUR or self._done_on == now.date():
             return
-        batch = await site_db.unit(
-            self._read_batch, now, **READ_LIMITS
-        )
+        batch = await site_db.unit(self._read_batch, now, **READ_LIMITS)
         if batch is None:
             # Past the hour and still not due: the watermark is today's.
             self._done_on = now.date()
