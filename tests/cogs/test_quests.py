@@ -102,23 +102,23 @@ class TestLegacyQuestCmd:
         ctx = make_ctx()
         await Quests.legacy_questcmd.callback(cog, ctx, search="   ")
         ctx.send.assert_awaited_once()
-        title = ctx.send.call_args.kwargs["embed"].title
-        assert "necessário" in title
+        text = ctx.send.call_args.kwargs["embed"].description
+        assert "necessário" in text
 
     async def test_no_results_leiria(self, cog):
         ctx = make_ctx(invoked_with="questleiria")
         cog.poliswag.quest_search.find_quest_by_search_keyword.return_value = []
         await Quests.legacy_questcmd.callback(cog, ctx, search="pikachu")
         ctx.send.assert_awaited_once()
-        title = ctx.send.call_args.kwargs["embed"].title
-        assert "em Leiria" in title
+        text = ctx.send.call_args.kwargs["embed"].description
+        assert "em Leiria" in text
 
     async def test_no_results_marinha(self, cog):
         ctx = make_ctx(invoked_with="questmarinha")
         cog.poliswag.quest_search.find_quest_by_search_keyword.return_value = []
         await Quests.legacy_questcmd.callback(cog, ctx, search="pikachu")
-        title = ctx.send.call_args.kwargs["embed"].title
-        assert "em Marinha Grande" in title
+        text = ctx.send.call_args.kwargs["embed"].description
+        assert "em Marinha Grande" in text
 
     async def test_happy_path_sends_embeds_and_deletes_processing(self, cog):
         ctx = make_ctx(invoked_with="questleiria")
@@ -222,16 +222,16 @@ class TestGenericQuestCmd:
     async def test_missing_area_lists_the_active_ones(self, cog):
         ctx = make_ctx()
         await Quests.questcmd.callback(cog, ctx, area="", search="pikachu")
-        title = ctx.send.call_args.kwargs["embed"].title
-        assert "indica a área" in title
-        assert "leiria" in title and "marinha" in title
+        text = ctx.send.call_args.kwargs["embed"].description
+        assert "indica a área" in text
+        assert "leiria" in text and "marinha" in text
         cog.poliswag.quest_search.find_quest_by_search_keyword.assert_not_called()
 
     async def test_unknown_area_is_rejected(self, cog):
         ctx = make_ctx()
         await Quests.questcmd.callback(cog, ctx, area="narnia", search="pikachu")
-        title = ctx.send.call_args.kwargs["embed"].title
-        assert "não conheço a área" in title
+        text = ctx.send.call_args.kwargs["embed"].description
+        assert "não conheço a área" in text
         cog.poliswag.quest_search.find_quest_by_search_keyword.assert_not_called()
 
     async def test_area_label_resolves_to_its_key(self, cog):
@@ -249,6 +249,23 @@ class TestGenericQuestCmd:
         await Quests.questcmd.callback(cog, ctx, area="batalha", search="pikachu")
         # "batalha" is a known but inactive registry row: no quest search runs.
         cog.poliswag.quest_search.find_quest_by_search_keyword.assert_not_called()
+
+
+    async def test_the_mention_goes_in_the_description_and_long_words_are_cut(
+        self, cog
+    ):
+        ctx = make_ctx()
+        word = "x" * 500
+        await Quests.questcmd.callback(cog, ctx, area=word, search="piplup")
+        embed = ctx.send.call_args.kwargs["embed"]
+        assert "<@42>" in embed.description and "<@" not in embed.title
+        assert "x" * 100 + "…" in embed.description
+        assert "x" * 101 not in embed.description
+
+        cog.poliswag.quest_search.find_quest_by_search_keyword.return_value = []
+        await Quests.questcmd.callback(cog, ctx, area="leiria", search=word)
+        embed = ctx.send.call_args.kwargs["embed"]
+        assert "x" * 101 not in embed.description
 
 
 class TestLifecycle:

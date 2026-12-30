@@ -143,18 +143,33 @@ class Announcements(commands.Cog):
             )
             return
 
-        # Read once, now: the command message is deleted below, and its
-        # attachments go with it.
-        attachments = [
-            (a.filename, await a.read(), a.is_spoiler())
-            for a in ctx.message.attachments
-        ]
-        # The post exactly as it will look, pings off.
-        await ctx.send(
-            content=text or None,
-            files=self._files(attachments),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        try:
+            # Read once, now: the command message is deleted below, and its
+            # attachments go with it.
+            attachments = [
+                (a.filename, await a.read(), a.is_spoiler())
+                for a in ctx.message.attachments
+            ]
+            # The post exactly as it will look, pings off.
+            await ctx.send(
+                content=text or None,
+                files=self._files(attachments),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as e:
+            self.poliswag.utility.log_to_file(
+                f"[ANUNCIAR] Preview failed for {ctx.author} ({ctx.author.id}): {e}",
+                "WARNING",
+            )
+            await ctx.send(
+                embed=status_embed(
+                    "❌ Não consegui preparar o anúncio",
+                    "O Discord recusou a pré-visualização. Se anexaste um "
+                    "ficheiro grande, reduz o tamanho e tenta de novo. "
+                    "Nada foi publicado.",
+                )
+            )
+            return
         pings = "@everyone" in text or "@here" in text
         view = AnnouncementConfirm(self, ctx, text, attachments)
         view.message = await ctx.send(

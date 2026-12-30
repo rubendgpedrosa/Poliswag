@@ -74,6 +74,20 @@ class TestAnunciar:
         assert cog.cog_check(_ctx(_ADMIN))
         assert not cog.cog_check(_ctx(999))
 
+    async def test_a_file_too_large_gets_an_answer_and_keeps_the_command(
+        self, poliswag
+    ):
+        ctx = _ctx(attachments=[_attachment()])
+        too_large = discord.HTTPException(
+            MagicMock(status=413, reason="Payload Too Large"), "too large"
+        )
+        ctx.send = AsyncMock(side_effect=[too_large, MagicMock()])
+        cog = Announcements(poliswag)
+        await cog.anunciar.callback(cog, ctx, texto=_TEXT)
+        assert _embed_titles(ctx) == ["❌ Não consegui preparar o anúncio"]
+        ctx.message.delete.assert_not_awaited()
+        poliswag.EVENT_PANEL_CHANNEL.send.assert_not_awaited()
+
     async def test_previews_with_pings_off_and_posts_nothing_yet(self, poliswag):
         ctx = _ctx()
         cog = Announcements(poliswag)

@@ -71,7 +71,7 @@ class KnownIssues(commands.Cog):
             self.failures += 1
             if self.failures in (5, 50):
                 self.poliswag.utility.log_to_file(
-                    f"Known issues watcher failing: {type(error).__name__}", "ERROR"
+                    f"Known issues watcher failing: {describe_error(error)}", "ERROR"
                 )
             return
         self.failures = 0

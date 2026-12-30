@@ -3,6 +3,7 @@
 import asyncio
 import io
 import re
+from collections import defaultdict
 
 import aiohttp
 import discord
@@ -63,8 +64,12 @@ from modules.public_conversation import (
 )
 from modules.public_dumps import PublicDumps, dump_request
 from modules.public_map_context import PublicMapContext
+from modules.utility import FailureStreak, describe_error
 
 _GREETING = "diz"
+# The one-minute loops fail on every pass while Discord is unreachable: each
+# failure is a WARNING, and the tenth in a row is the one ERROR of the outage.
+LOOP_ERROR_AFTER = 10
 
 
 def _reserved(name):
@@ -118,6 +123,7 @@ class Mentions(commands.Cog):
         self.proactive_state = ProactiveState(Config.HERMISWAG_PROACTIVE_STATE)
         self.active = ActiveChannels()
         self.followup_handled = set()
+        self.streaks = defaultdict(lambda: FailureStreak(LOOP_ERROR_AFTER))
         self.public = PublicConversation(
             poliswag.db,
             poliswag.scanner_db,
@@ -272,6 +278,15 @@ class Mentions(commands.Cog):
             await self.respond(ctx, reply)
             self.active.staff_replied(ctx.channel.id, partner=ctx.author.id)
 
+    def _pass_failed(self, kind, channel_id, channel, error):
+        """Log a loop's failure in one channel, without flooding error.log."""
+        level = "ERROR" if self.streaks[kind, channel_id].fail() else "WARNING"
+        self.poliswag.utility.log_to_file(
+            f"Hermiswag {kind} #{getattr(channel, 'name', channel_id)} "
+            f"failed: {describe_error(error)}",
+            level,
+        )
+
     async def cog_load(self):
         if self.hermiswag.enabled:
             self.learn.start()
@@ -309,12 +324,9 @@ class Mentions(commands.Cog):
                     if answered:
                         record_answer(people, message.author.id, now)
                     self.proactive_state.save(messages_state, people)
+                self.streaks["proactive", channel_id].reset()
             except Exception as error:
-                self.poliswag.utility.log_to_file(
-                    f"Hermiswag proactive #{getattr(channel, 'name', channel_id)} "
-                    f"failed: {type(error).__name__}",
-                    "ERROR",
-                )
+                self._pass_failed("proactive", channel_id, channel, error)
 
     @tasks.loop(minutes=1)
     async def followup(self):
@@ -330,6 +342,11 @@ class Mentions(commands.Cog):
             try:
                 messages = [m async for m in channel.history(limit=30)]
                 messages.reverse()
+            except Exception as error:
+                self._pass_failed("follow-up", channel_id, channel, error)
+                continue
+            self.streaks["follow-up", channel_id].reset()
+            try:
                 new = new_since_poliswag(
                     messages,
                     user.id,
@@ -346,7 +363,7 @@ class Mentions(commands.Cog):
             except Exception as error:
                 self.poliswag.utility.log_to_file(
                     f"Hermiswag follow-up #{getattr(channel, 'name', channel_id)} "
-                    f"failed: {type(error).__name__}",
+                    f"failed: {describe_error(error)}",
                     "ERROR",
                 )
 
@@ -514,7 +531,7 @@ class Mentions(commands.Cog):
             except Exception as error:
                 self.poliswag.utility.log_to_file(
                     f"Hermiswag learning #{getattr(channel, 'name', channel_id)} "
-                    f"failed: {type(error).__name__}",
+                    f"failed: {describe_error(error)}",
                     "ERROR",
                 )
 

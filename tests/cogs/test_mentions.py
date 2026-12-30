@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from unittest.mock import ANY, AsyncMock, MagicMock
 
 import discord
@@ -740,3 +741,91 @@ async def test_referenced_channel_only_when_public(cog, monkeypatch):
     assert out == [
         {"channel": "c10", "messages": [{"author": "Poracle (bot)", "text": "x"}]}
     ]
+
+
+# --- the one-minute loops -----------------------------------------------------
+
+
+def _said(message_id, author_id, content, *, minutes):
+    message = MagicMock(id=message_id, webhook_id=None, content=content)
+    message.author = MagicMock(id=author_id, bot=author_id == 456)
+    message.author.display_name = f"membro{author_id}"
+    message.author.name = f"membro{author_id}"
+    message.mentions = []
+    message.reference = None
+    message.created_at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    message.reply = AsyncMock()
+    return message
+
+
+def _channel(*messages):
+    async def history(**_kwargs):
+        for item in reversed(messages):  # newest first
+            yield item
+
+    channel = MagicMock(id=10, history=history)
+    channel.name = "convivio"
+    return channel
+
+
+@pytest.fixture
+def loops(cog, monkeypatch):
+    monkeypatch.setattr(Config, "HERMISWAG_PROACTIVE_CHANNELS", [10])
+    cog.proactive_state = MagicMock(load=MagicMock(return_value=({}, {})))
+    cog.runs = MagicMock(take=MagicMock(return_value=True))
+    cog.hermiswag.ask = AsyncMock()
+    return cog
+
+
+async def test_proactive_answers_an_open_question_but_not_an_ignored_one(loops):
+    question = _said(1, 999, "alguém sabe onde há raids?", minutes=5)
+    note = _said(2, 999, "!ignore alguém sabe onde há raids?", minutes=5)
+    loops.poliswag.get_channel.return_value = _channel(question, note)
+    loops.hermiswag.ask.return_value = (
+        '{"reply": "No mapa.", "confident": true, "verified_with": "web"}'
+    )
+    await loops.proactive()
+    assert question.reply.await_args.args[0] == "No mapa."
+    note.reply.assert_not_awaited()
+    loops.hermiswag.ask.assert_awaited_once()
+
+
+async def test_followup_continues_with_the_partner_but_skips_ignored_notes(loops):
+    own = _said(1, 456, "Sim, há.", minutes=4)
+    note = _said(2, 999, "!ignore isto é só uma nota", minutes=2)
+    loops.poliswag.get_channel.return_value = _channel(own, note)
+    loops.active.spoke(10, invited=True, partner=999)
+    await loops.followup()
+    loops.hermiswag.ask.assert_not_awaited()
+
+    question = _said(3, 999, "e onde?", minutes=1)
+    loops.poliswag.get_channel.return_value = _channel(own, note, question)
+    loops.hermiswag.ask.return_value = '{"reply": "No parque.", "for_me": true}'
+    await loops.followup()
+    assert question.reply.await_args.args[0] == "No parque."
+
+
+@pytest.mark.parametrize("loop", ["proactive", "followup"])
+async def test_an_outage_logs_one_error_until_the_channel_reads_again(loops, loop):
+    broken = MagicMock(id=10)
+    broken.name = "convivio"
+    broken.history = MagicMock(side_effect=ConnectionError("no route"))
+    loops.poliswag.get_channel.return_value = broken
+    loops.active.spoke(10, invited=True)
+    log = loops.poliswag.utility.log_to_file
+
+    def levels():
+        return [c.args[1] for c in log.call_args_list]
+
+    for _ in range(12):
+        await getattr(loops, loop)()
+    assert levels() == ["WARNING"] * 9 + ["ERROR"] + ["WARNING"] * 2
+    assert "ConnectionError: no route" in log.call_args.args[0]
+
+    loops.poliswag.get_channel.return_value = _channel()
+    await getattr(loops, loop)()
+    loops.poliswag.get_channel.return_value = broken
+    log.reset_mock()
+    for _ in range(10):
+        await getattr(loops, loop)()
+    assert levels() == ["WARNING"] * 9 + ["ERROR"]

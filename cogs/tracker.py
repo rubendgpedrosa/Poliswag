@@ -4,6 +4,18 @@ from modules.embeds import build_tracked_list_embed, status_embed
 from modules.tracker_store import TrackerStore
 
 
+class _Replies:
+    """The command's channel, remembering whether anything was sent to it."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.sent = False
+
+    async def send(self, *args, **kwargs):
+        self.sent = True
+        return await self.ctx.send(*args, **kwargs)
+
+
 class Tracker(commands.Cog):
     def __init__(self, poliswag):
         self.poliswag = poliswag
@@ -105,7 +117,18 @@ class Tracker(commands.Cog):
         help="Verifica as quests que estão a ser seguidas e envia uma lista das encontradas para o canal onde usas o comando.",
     )
     async def check_tracked_by_cmd(self, ctx):
-        await self.poliswag.quest_search.check_tracked(ctx)
+        replies = _Replies(ctx)
+        await self.poliswag.quest_search.check_tracked(replies)
+        # The daily scan stays quiet with nothing to show; a person who asked
+        # gets an answer.
+        if not replies.sent:
+            await ctx.send(
+                embed=status_embed(
+                    "Nada para mostrar",
+                    "Não encontrei nenhuma quest seguida. "
+                    "Usa !tracklist para ver a lista.",
+                )
+            )
 
 
 async def setup(poliswag):
