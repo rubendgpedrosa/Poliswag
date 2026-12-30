@@ -39,8 +39,9 @@ MIN_SECONDS_LEFT = 120
 # A sighting has no IV until a scanner account encounters it, usually within
 # a minute or two. An alert waits this long for it, then goes out without.
 WAIT_FOR_IV = 180
-# How far behind the watermark each tick reads, so a waiting spawn is seen
-# again; shiny_alert keeps the ones already sent from going out twice.
+# How far behind the watermark (the newest scanner write read so far) each
+# tick reads, so a waiting spawn is seen again; shiny_alert keeps the ones
+# already sent from going out twice.
 LOOK_BACK = 300
 # The base wild rate: the map's, and the one every species keeps
 # whatever an event row says, since a better rate only adds spawns.
@@ -54,7 +55,8 @@ SELECT id, pokemon_id, COALESCE(form, 0) AS form_id, lat, lon, expire_timestamp,
        iv, atk_iv, def_iv, sta_iv, cp, level, costume, gender, move_1, move_2,
        weight, height, size, weather, spawn_id, pokestop_id, is_event, updated, pvp
 FROM {Config.DB_SCANNER_NAME}.pokemon
-WHERE first_seen_timestamp >= %s
+WHERE updated >= %s
+  AND first_seen_timestamp >= %s
   AND (expire_timestamp IS NULL OR expire_timestamp >= %s)
   AND seen_type IN ('wild', 'encounter')
   AND pokemon_id <> 132 AND is_ditto = 0
@@ -272,6 +274,11 @@ class ShinyAlerts:
         self.poliswag = poliswag
         self.store = ShinyStore(poliswag.db)
         self.channels = ShinyChannels(poliswag)
+        # A spawn first seen before this is never alerted: it was already on
+        # the map when the alerts started (or started over). None = not set.
+        self._floor = None
+        # Encounter ID -> expiry of the spawns already rolled.
+        self._rolled = {}
 
     async def tick(self):
         # Read first: only a change saved before this tick began is confirmed
@@ -287,6 +294,7 @@ class ShinyAlerts:
             # Switched off: deliver nothing, but keep the watermark on now so
             # a later switch-on doesn't walk the spawns of the days it missed.
             await self.store.set_watermark(int(time.time()))
+            self._floor = None
         # The site says "A aguardar pelo Poliswag…" until this lands. A step
         # that raised above confirms nothing, and neither does a stopped bot.
         for row in pending:
@@ -308,11 +316,18 @@ class ShinyAlerts:
             # Never run, or nobody to tell: start from now, so the first
             # linked player isn't sent everything already on the map.
             await self.store.set_watermark(now)
+            self._floor = None
             return
+        if self._floor is None:
+            self._floor = watermark - LOOK_BACK
 
+        # By last write, not first sight: a spawn seen "nearby" only becomes
+        # one we roll when a later write makes it wild or encountered.
         spawns = await self.poliswag.db.get_data_from_database(
-            _SPAWNS_SQL, params=(watermark - LOOK_BACK, now + MIN_SECONDS_LEFT)
+            _SPAWNS_SQL,
+            params=(watermark - LOOK_BACK, self._floor, now + MIN_SECONDS_LEFT),
         )
+        self._rolled = {k: v for k, v in self._rolled.items() if v >= now}
         eligible = await self.store.shiny_eligible() if spawns else set()
         # A species boosted right now (a Community Day, a costume event) is
         # rolled at that rate, as the map does — the alert used to stay at
@@ -323,16 +338,24 @@ class ShinyAlerts:
             if spawns and any(r.get("shiny_notify_background") for r in recipients)
             else []
         )
+        rolled = {}
         for spawn in spawns:
+            # An older spawn is back only because the scanner wrote to it
+            # again. It is news once; after that, a new link, area or setting
+            # must not bring up what has long been on the map.
+            if (
+                spawn["id"] in self._rolled
+                and spawn["first_seen_timestamp"] < now - LOOK_BACK
+            ):
+                continue
+            done = True
             shiny_eligible = (
                 spawn["pokemon_id"],
                 spawn["form_id"],
                 spawn.get("costume") or 0,
             ) in eligible
             rule = background_rule_for(spawn, background_rules, now)
-            if not shiny_eligible and rule is None:
-                continue
-            for recipient in recipients:
+            for recipient in recipients if shiny_eligible or rule else ():
                 if not plays_there(recipient, spawn):
                     continue
                 try:
@@ -352,6 +375,7 @@ class ShinyAlerts:
                     continue
                 waited = now - spawn["first_seen_timestamp"]
                 if spawn["iv"] is None and waited < WAIT_FOR_IV:
+                    done = False
                     continue  # read again next tick, IV in hand or time up
                 prediction = {
                     **spawn,
@@ -362,12 +386,13 @@ class ShinyAlerts:
                     prediction["background_label"] = rule["label"]
                     prediction["background_ends_at"] = rule["ends_at"]
                 await self._alert(recipient, prediction)
+            if done:
+                rolled[spawn["id"]] = spawn["expire_timestamp"] or now + 3600
+        self._rolled.update(rolled)
         if spawns:
             # `>=` above re-reads the newest second next tick, in case more
             # rows land in it; shiny_alert keeps those from going out twice.
-            await self.store.set_watermark(
-                max(s["first_seen_timestamp"] for s in spawns)
-            )
+            await self.store.set_watermark(max(s["updated"] for s in spawns))
 
     async def _alert(self, recipient, spawn):
         discord_id = recipient["discord_id"]
