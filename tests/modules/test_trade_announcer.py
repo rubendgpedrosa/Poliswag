@@ -266,7 +266,11 @@ class TestUnitsOfWork:
         ]
         # Only the reads are bounded on the server; the writes keep the defaults.
         assert [options for _work, _args, options in handle.units] == [
-            {"read_timeout": 15, "max_statement_time": 10} if work.__name__ in ("_read_batch", "_holders") else {}
+            (
+                {"read_timeout": 15, "max_statement_time": 10}
+                if work.__name__ in ("_read_batch", "_holders")
+                else {}
+            )
             for work, _args, _options in handle.units
         ]
         assert handle.units[-1][1] == ("c",)
