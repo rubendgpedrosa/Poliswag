@@ -2,6 +2,7 @@ import gzip
 import importlib.machinery
 import importlib.util
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +86,46 @@ class ShutdownTests(unittest.TestCase):
         self.assertTrue(saved["pending"])
         self.assertEqual(saved["apply_error"], "Backup failed")
         self.assertEqual(notify.call_args.args[1], ["db: Backup failed"])
+
+    def test_up_timeout_is_recorded_and_reported(self):
+        result, _, notify = self.main(
+            ["--shutdown"],
+            apply_error=subprocess.TimeoutExpired(["docker", "compose"], 240),
+        )
+        self.assertEqual(result, 1)
+        saved = json.loads((self.state_dir / "state.json").read_text())["services"][
+            "db"
+        ]
+        self.assertTrue(saved["pending"])
+        self.assertIn("timed out after 240 seconds", saved["apply_error"])
+        notify.assert_called_once()
+
+    def test_up_outlasts_its_stop_and_fits_the_unit_timeout(self):
+        timeouts = {}
+
+        def run(command, **kwargs):
+            if "up" in command:
+                timeouts["up"] = kwargs["timeout"]
+                timeouts["stop"] = int(command[command.index("--timeout") + 1])
+            if command[-3:] == ["config", "--format", "json"]:
+                return json.dumps({"services": {"db": {"image": "mariadb:10.11"}}})
+            return ""
+
+        with patch.object(hook, "shutting_down", return_value=True), patch.object(
+            hook, "STATE_DIR", self.state_dir
+        ), patch.object(hook, "run", side_effect=run), patch.object(
+            hook,
+            "inspect",
+            side_effect=[self.current, {"Id": "new-image"}, self.updated],
+        ), patch.object(
+            hook, "backup", return_value="/backup.sql.gz"
+        ), patch.object(
+            hook, "wait_ready"
+        ):
+            hook.apply_database("db", self.record)
+        self.assertGreaterEqual(timeouts["up"], timeouts["stop"] + 120)
+        # Backup (300 s), `up`, readiness (120 s) and the DM (40 s).
+        self.assertLess(300 + timeouts["up"] + 120 + 40, 15 * 60)
 
     def test_not_downloaded_is_never_applied(self):
         self.record["downloaded"] = False
