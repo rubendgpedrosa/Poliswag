@@ -7,6 +7,7 @@ never enter a reply.
 """
 
 import asyncio
+import logging
 import random
 import re
 import time
@@ -20,6 +21,9 @@ import discord
 
 from modules import scan_areas
 from modules.config import Config
+from modules.public_map_context import normalized
+
+logger = logging.getLogger(__name__)
 
 # Only requests for private/operational material or code are rejected. Normal
 # game words (shiny, Dragonite, Golbat, quest, raid, map) are allowed.
@@ -42,6 +46,8 @@ _STATS = re.compile(r"\b(statistic\w*|estatistic\w*|stats?|numeros?)\b")
 _HISTORICAL = re.compile(r"\b(statistic\w*|estatistic\w*|stats?)\b")
 _HISTORY = re.compile(r"\b(ontem|yesterday|historic\w*|anterior\w*)\b")
 _CURRENT = re.compile(r"\b(agora|atual\w*|neste\s+momento|hoje|live|ao\s+vivo)\b")
+# A species' own stats, not yesterday's totals of the areas.
+_SPECIES_STATS = re.compile(r"\b(base\s+stats?|stats?\s+base|ivs?)\b")
 _EVENTS = re.compile(
     r"\b(event\w*|evento\w*|calendario\w*|calendar|community|spotlight|"
     r"dia\s+comunitario|proximos?\s+dias?)\b"
@@ -101,7 +107,8 @@ _SENSITIVE_OUTPUT = re.compile(
     r"files?|ficheiros?|privileg\w*|intern[oa]s?|bastidores|backstage)\b|"
     r"\bconfig\w*\b|\bdeploy\w*\b|\bsource\s+code\b|\bcodigo-fonte\b|"
     r"\bsystem\s+prompt\b|\bprompt\s+do\s+sistema\b|"
-    r"\.env\b|/root|/opt|/etc)",
+    # A path, not the "/etc." of "XP/Stardust/etc.".
+    r"\.env\b|(?<![\w.])/(?:root|opt|etc)\b)",
     re.I,
 )
 # Ordinary advice with words of _SENSITIVE_OUTPUT: a player with several
@@ -109,6 +116,8 @@ _SENSITIVE_OUTPUT = re.compile(
 _PLAIN_ADVICE = re.compile(
     r"\b(?:ter|criar|usar|jogar\s+com)\s+(?:varias|duas|outras|multiplas)\s+contas\b"
     r"(?!\s+n[oa]\s+mapa\b)|"
+    # The game's camera feature.
+    r"\b(?:ar\s+scan|scan\s+ar)\b|"
     r"(?<!minhas )\bconfiguracoes\b"
     r"(?![^.\n]{0,60}\b(?:bot|poli\w*|mapa|site|servidor\w*|server|sistema)\b)"
 )
@@ -162,7 +171,9 @@ _CODE = re.compile(
     r"(?:```|`|\bSELECT\s.{1,200}?\sFROM\s+\w|\bINSERT\s+INTO\b|"
     r"\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|"
     r"\b(?:DROP|ALTER|CREATE)\s+(?:TABLE|DATABASE|USER|VIEW|INDEX)\b|"
-    r"\b(?:def|class|import|lambda|function|print)\b\s*[\(\{:]|"
+    # "def" only with a function's shape: "Def: 182" is a Pokémon's Defense.
+    r"\bdef\s+[a-z_]\w*\s*\([^)]*\)\s*(?:->[^:\n]*)?:|"
+    r"\b(?:class|import|lambda|function|print)\b\s*[\(\{:]|"
     r"\b(?:int|void|float|double|char|bool)\s+\w+\s*\([^)]*\)\s*\{|"
     r"\b(?:const|let|var)\s+\w+\s*=|"
     r"\b\w+\s*\([^)]*\)\s*\{[^}]*\}|"
@@ -178,15 +189,9 @@ _INTERNAL_PATH = re.compile(
 _INTERNAL_FILE = re.compile(
     r"\b[\w./-]+\.(?:py|env|json|ya?ml|sql|log|sh|toml|ini)\b", re.I
 )
+# "p.ex." is Portuguese for "e.g.", not a domain ("p.ex.com" still is one).
+_FOR_EXAMPLE = re.compile(r"(?<![\w.@/-])p\.ex(?![\w/-]|\.\w)", re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
-
-def normalized(text):
-    return "".join(
-        c
-        for c in unicodedata.normalize("NFKD", text.casefold())
-        if not unicodedata.combining(c)
-    )
 
 
 @lru_cache(maxsize=8)
@@ -205,9 +210,15 @@ _SECRET = re.compile(
 )
 
 
+# A game event's name, not a secret.
+_EVENT_NAMES = re.compile(r"\bsecrets?\s+of\s+the\s+jungle\b")
+
+
 def secret_topic(text):
     """The staff gate: only credentials and the bot's own prompt."""
-    return isinstance(text, str) and bool(_SECRET.search(normalized(text)))
+    return isinstance(text, str) and bool(
+        _SECRET.search(_EVENT_NAMES.sub(" ", normalized(text)))
+    )
 
 
 # A Friend Code and a promo code are game lingo; asking about the concept is
@@ -216,10 +227,17 @@ def secret_topic(text):
 _GAME_CODE = re.compile(
     r"\bfriend\s+code\b|\bcodigo\s+de\s+amigo\b|"
     r"\bcodigo\s+(?:promocional|promo|de\s+oferta)\b|"
+    r"\bcodigos?\s+de\s+treinador\b|"
     r"\b(?:promo|offer)\s+code\b"
 )
 # The member's own account (owner, 2026-11-09) and what is on this week.
-_GAME_TOPIC = re.compile(r"\bminhas?\s+contas?\b|\bprograma\s+d(?:e|o|os)\s+eventos?\b")
+_GAME_TOPIC = re.compile(
+    r"\bminhas?\s+contas?\b|\bprograma\s+d(?:e|o|os)\s+eventos?\b|"
+    # A scheduled event, not "como foste programado".
+    r"\b(?:eventos?|raids?)\s+(?:(?:esta|estao)\s+)?programad[oa]s?\b|"
+    # Doing the maths, only when the sentence stops there or asks "quantos".
+    r"\b(?:faz|fazer|facam?)\s+as\s+contas\b(?=\s*(?:$|[,.:;!?]|quant[oa]s?\b))"
+)
 # "E aí" loses its accent in normalized() and reads as "é AI".
 _GREETING_WORDS = re.compile(r"\be\s+a[ií]\b")
 
@@ -227,7 +245,7 @@ _GREETING_WORDS = re.compile(r"\be\s+a[ií]\b")
 def private_topic(text):
     topic = unicodedata.normalize("NFC", text.casefold())
     topic = normalized(_GREETING_WORDS.sub(" ", topic))
-    topic = _GAME_TOPIC.sub(" ", _GAME_CODE.sub(" ", topic))
+    topic = _GAME_TOPIC.sub(" ", _GAME_CODE.sub(" ", _EVENT_NAMES.sub(" ", topic)))
     return bool(_PRIVATE.search(topic) or _CAPABILITY.search(topic))
 
 
@@ -259,7 +277,7 @@ def _safe_links(value):
     for match in _URLISH.finditer(value):
         if not _ALLOWED_LINK.fullmatch(_link_token(match.group(0))):
             return False
-    for match in _DOMAINISH.finditer(value):
+    for match in _DOMAINISH.finditer(_FOR_EXAMPLE.sub(" ", value)):
         if not _ALLOWED_LINK.fullmatch(_link_token(match.group(0))):
             return False
     return True
@@ -279,7 +297,7 @@ def safe_reply(value, staff=False):
     if any(unicodedata.category(c).startswith("C") for c in value if c != "\n"):
         return None
     normalized_value = _GAME_CODE.sub(" ", normalized(value))
-    sensitive = _PLAIN_ADVICE.sub(" ", normalized_value)
+    sensitive = _EVENT_NAMES.sub(" ", _PLAIN_ADVICE.sub(" ", normalized_value))
     if staff:
         sensitive = _STAFF_TERMS.sub(" ", sensitive)
     name_pattern = _private_name_pattern(Config.PRIVATE_NAMES)
@@ -326,13 +344,24 @@ def _combine(line, facts):
     return f"{line}\n\n{facts[:room]}".rstrip()
 
 
+_TITLE_SECRET = re.compile(
+    r"(?:password|passwd|senha|palavra[- ]passe|token|credential|credencia)\w*|"
+    r"\.env\b|\bchave\s+(?:api|secreta|de\s+acesso)\b|"
+    r"\bsystem\s+prompt\b|\bprompt\s+do\s+sistema\b"
+)
+
+
 def event_name(value):
     """Only public calendar titles, never raw rows/links/extra_data."""
     if not isinstance(value, str) or not 1 <= len(value) <= 160:
         return None
-    if private_topic(value) or re.search(r"\S{40,}", value):
+    # The public calendar: only credentials and links are screened, not the
+    # member-input gate (it drops "Secrets ..." and other game words).
+    if _TITLE_SECRET.search(normalized(value)) or re.search(r"\S{40,}", value):
         return None
-    if any(not (c.isalnum() or c in " '’()!:&.,+-") for c in value):
+    if any(not (c.isalnum() or c in " '’()!:&.,+-–—/|[]#%") for c in value):
+        return None
+    if "/" in value and ("//" in value or not _safe_links(value)):
         return None
     return discord.utils.escape_markdown(value)
 
@@ -426,7 +455,11 @@ class PublicConversation:
         kind = "greeting"
         if _STATS.search(topic) and (
             _HISTORY.search(topic)
-            or (_HISTORICAL.search(topic) and not _CURRENT.search(topic))
+            or (
+                _HISTORICAL.search(topic)
+                and not _CURRENT.search(topic)
+                and not self._about_a_species(question, topic)
+            )
         ):
             kind = "statistics"
         elif _EVENTS.search(topic):
@@ -437,7 +470,8 @@ class PublicConversation:
                 snapshot = await asyncio.wait_for(
                     self.map_context.snapshot(question), timeout=5
                 )
-            except Exception:
+            except Exception as error:
+                logger.warning("Map snapshot failed: %s", type(error).__name__)
                 snapshot = None
             if snapshot is not None and kind == "greeting":
                 kind = "map"
@@ -445,12 +479,14 @@ class PublicConversation:
         if kind == "statistics":
             try:
                 facts = await asyncio.wait_for(self.statistics(), timeout=5)
-            except Exception:
+            except Exception as error:
+                logger.warning("Statistics failed: %s", type(error).__name__)
                 facts = None
         elif kind == "events":
             try:
                 facts = await asyncio.wait_for(self.events(), timeout=5)
-            except Exception:
+            except Exception as error:
+                logger.warning("Events failed: %s", type(error).__name__)
                 facts = None
         facts_payload = (
             {"kind": kind, "text": facts[:2000]}
@@ -488,7 +524,8 @@ class PublicConversation:
                     raw = re.sub(r"@(everyone|here)\b", r"@ \1", raw)
                 line = safe_reply(raw, staff=staff)
                 unsafe = isinstance(raw, str) and bool(raw.strip()) and line is None
-            except Exception:
+            except Exception as error:
+                logger.warning("Model reply failed: %s", type(error).__name__)
                 line = None
         if images and (
             line is None or not all(_safe_image(spec, staff) for spec in images)
@@ -513,6 +550,13 @@ class PublicConversation:
         if kind == "map":
             return _MODEL_UNAVAILABLE if snapshot is not None else _MAP_UNAVAILABLE
         return _UNAVAILABLE
+
+    def _about_a_species(self, question, topic):
+        if _SPECIES_STATS.search(topic):
+            return True
+        recognize = getattr(self.map_context, "recognize", None)
+        found = recognize(question) if recognize else None
+        return isinstance(found, list) and bool(found)
 
     async def events(self):
         now = datetime.now(ZoneInfo("Europe/Lisbon"))
