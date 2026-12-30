@@ -258,3 +258,22 @@ def test_main_sends_failure_even_if_pending_delivery_fails(
     assert payload["allowed_mentions"] == {"parse": []}
     assert (tmp_path / "failed.json").exists()
     connection.close.assert_called_once()
+
+
+def test_a_rejected_message_does_not_hold_back_later_requests(tmp_path):
+    state = tmp_path / "state.json"
+    send = Mock(side_effect=[OSError("HTTP 400"), None])
+    with pytest.raises(OSError, match="HTTP 400"):
+        alerts.notify_pending([row(), row("456")], state, send, "https://site")
+    assert json.loads(state.read_text()) == [["456", "20261015120000123456"]]
+
+
+def test_a_run_that_overlaps_another_sends_nothing(mocker, tmp_path):
+    mocker.patch.object(alerts, "STATE", tmp_path / "state.json")
+    notify = mocker.patch.object(alerts, "_notify_all")
+    with open(tmp_path / "state.lock", "a") as other:
+        alerts.fcntl.flock(other, alerts.fcntl.LOCK_EX)
+        alerts.main()
+    notify.assert_not_called()
+    alerts.main()
+    notify.assert_called_once_with()
