@@ -385,12 +385,13 @@ class EventManager:
 
     def get_event_type_key(self, event_type):
         event_type = event_type.lower()
-        if "community" in event_type or "day" in event_type:
+        # "raid" first: "raid-day" and "raid-hour" are raids, not the other two.
+        if "raid" in event_type:
+            return "raid-day"
+        elif "community" in event_type or "day" in event_type:
             return "community-day"
         elif "spotlight" in event_type or "hour" in event_type:
             return "spotlight-hour"
-        elif "raid" in event_type:
-            return "raid-day"
         elif "battle" in event_type or "league" in event_type:
             return "go-battle"
         elif "research" in event_type:

@@ -690,7 +690,6 @@ async def test_event_batches_respect_total_embed_characters(notices):
         "**Novos eventos**",
         embeds,
         [[e] for e in events],
-        [],
         is_end=False,
         acknowledge=True,
     )

@@ -45,6 +45,12 @@ class TestGetEventTypeKey:
         assert em.get_event_type_key(event_type) == expected
 
 
+class TestRaidColour:
+    @pytest.mark.parametrize("event_type", ["raid-day", "raid-hour", "raid-battles"])
+    def test_raid_types_get_the_raid_colour(self, em, event_type):
+        assert em.get_event_type_key(event_type) == "raid-day"
+
+
 class TestGetEventEmoji:
     def test_community_returns_star(self, em):
         assert em.get_event_emoji("Community Day") == "🌟"
