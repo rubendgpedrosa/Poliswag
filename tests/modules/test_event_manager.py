@@ -198,9 +198,10 @@ class TestFetchEvents:
         mocker.patch(
             "modules.event_manager.fetch_data", new=AsyncMock(return_value=None)
         )
-        with pytest.raises(RuntimeError, match="Failed to fetch events"):
-            await em.fetch_events()
+        await em.fetch_events()
         assert em.events is None
+        message, level = em.poliswag.utility.log_to_file.call_args.args
+        assert level == "WARNING" and "No response from the events feed" in message
 
     async def test_json_string_response_is_parsed(self, em, mocker):
         mocker.patch(
@@ -228,8 +229,44 @@ class TestFetchEvents:
             "modules.event_manager.fetch_data",
             new=AsyncMock(return_value="not-json}"),
         )
-        with pytest.raises(RuntimeError, match="Error processing events"):
+        await em.fetch_events()
+        message, level = em.poliswag.utility.log_to_file.call_args.args
+        assert level == "WARNING" and "JSONDecodeError" in message
+        assert em._last_events_fetch == 0
+
+    async def test_an_outage_waits_between_tries_and_logs_one_error(self, em, mocker):
+        clock = mocker.patch("modules.event_manager.time.time", return_value=10_000.0)
+
+        async def down(_key, log_fn):
+            log_fn("Error fetching data from events: TimeoutError")
+
+        fetch = mocker.patch(
+            "modules.event_manager.fetch_data", new=AsyncMock(side_effect=down)
+        )
+        await em.fetch_events()
+        clock.return_value += 299
+        await em.fetch_events()
+        assert fetch.await_count == 1
+        for _ in range(4):
+            clock.return_value += 300
             await em.fetch_events()
+        calls = em.poliswag.utility.log_to_file.call_args_list
+        assert [c.args[1] for c in calls] == [
+            "WARNING",
+            "WARNING",
+            "ERROR",
+            "WARNING",
+            "WARNING",
+        ]
+        assert "TimeoutError" in calls[0].args[0]
+
+        fetch.side_effect = None
+        fetch.return_value = [{"name": "x"}]
+        mocker.patch.object(em, "process_and_store_events", new=AsyncMock())
+        clock.return_value += 300
+        await em.fetch_events()
+        assert "recovered after 5 failures" in calls[-1].args[0]
+        assert em._fetch_failures.count == 0
 
 
 class TestPruneOldEvents:
@@ -672,8 +709,8 @@ async def test_bad_feed_preserves_calendar_and_retries_next_tick(em, mocker, pay
         "modules.event_manager.fetch_data", new=AsyncMock(return_value=payload)
     )
     for _ in range(2):
-        with pytest.raises(RuntimeError):
-            await em.fetch_events()
+        em._retry_events_at = 0  # the wait after a failure has passed
+        await em.fetch_events()
     assert fetch.await_count == 2
     em.poliswag.db.execute_query_to_database.assert_not_awaited()
     assert em._last_events_fetch == 0
@@ -684,9 +721,10 @@ async def test_network_failure_does_not_start_fifteen_minute_cache(em, mocker):
         "modules.event_manager.fetch_data", new=AsyncMock(return_value=None)
     )
     for _ in range(2):
-        with pytest.raises(RuntimeError):
-            await em.fetch_events()
+        em._retry_events_at = 0  # the wait after a failure has passed
+        await em.fetch_events()
     assert fetch.await_count == 2
+    assert em._last_events_fetch == 0
 
 
 async def test_storage_failure_does_not_delete_future_rows(em, mocker):
@@ -737,10 +775,11 @@ async def test_partial_ingestion_is_reported_and_retries_without_cleanup(em, moc
         None,
     ]
     em.poliswag.db.get_data_from_database.return_value = []
-    with pytest.raises(RuntimeError, match="ingestion incomplete"):
-        await em.fetch_events()
+    await em.fetch_events()
+    assert "ingestion incomplete" in em.poliswag.utility.log_to_file.call_args.args[0]
     assert em._last_events_fetch == 0
     em.poliswag.db.get_data_from_database.assert_not_awaited()
+    em._retry_events_at = 0
     await em.fetch_events()
     assert fetch.await_count == 2
     assert em._last_events_fetch > 0

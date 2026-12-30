@@ -5,10 +5,15 @@ from datetime import datetime, timedelta
 
 from modules.http_client import fetch_data
 from modules.locale_pt import MONTH_NAMES, PT_MONTHS_SHORT
+from modules.utility import FailureStreak, describe_error
 
 # LeekDuck's scraped source rarely changes within a 15-minute window; hitting
 # it every minute is wasted load on both our DB and their CDN.
 FETCH_EVENTS_INTERVAL_SECONDS = 900
+# After a failed fetch: wait this long, and report an outage as an error only
+# when it outlives this many attempts (most are one timeout or DNS miss).
+FETCH_EVENTS_RETRY_SECONDS = 300
+FETCH_EVENTS_ERROR_AFTER = 3
 # Ended events older than this are deleted. Nothing reads past events beyond
 # the end-of-event notice, and ScrapedDuck stops listing an event long before
 # this, so a pruned one is never re-inserted and announced again.
@@ -20,6 +25,8 @@ class EventManager:
         self.poliswag = poliswag
         self.events = None
         self._last_events_fetch = 0.0
+        self._retry_events_at = 0.0
+        self._fetch_failures = FailureStreak(FETCH_EVENTS_ERROR_AFTER)
         self.event_colors = {
             "community-day": 0xFF9D00,  # Orange
             "spotlight-hour": 0xFFD700,  # Gold
@@ -31,26 +38,50 @@ class EventManager:
         }
 
     async def fetch_events(self):
+        """Refresh the stored calendar from the feed.
+
+        A failure is logged here, not raised: the stored calendar stays in
+        use, and the scheduler would log a traceback for it every time.
+        """
         now = time.time()
         if now - self._last_events_fetch < FETCH_EVENTS_INTERVAL_SECONDS:
             return
-
-        response = await fetch_data("events", log_fn=self.poliswag.utility.log_to_file)
-        if response is None:
-            raise RuntimeError("Failed to fetch events from API")
+        if now < self._retry_events_at:
+            return
 
         try:
-            self.events = (
-                json.loads(response) if isinstance(response, str) else response
-            )
-            if await self.process_and_store_events() is False:
-                raise RuntimeError(
-                    "Event ingestion incomplete; retaining stored calendar"
-                )
-            await self.prune_old_events()
-            self._last_events_fetch = now
+            await self._ingest_events()
         except Exception as e:
-            raise RuntimeError(f"Error processing events: {e}") from e
+            self._retry_events_at = now + FETCH_EVENTS_RETRY_SECONDS
+            level = "ERROR" if self._fetch_failures.fail() else "WARNING"
+            self.poliswag.utility.log_to_file(
+                f"Events fetch failed ({self._fetch_failures.count} in a row), "
+                f"keeping the stored calendar: {describe_error(e)}",
+                level,
+            )
+            return
+
+        if self._fetch_failures.count:
+            self.poliswag.utility.log_to_file(
+                f"Events fetch recovered after {self._fetch_failures.count} failures"
+            )
+        self._fetch_failures.reset()
+        self._last_events_fetch = now
+
+    async def _ingest_events(self):
+        # fetch_data says why it failed only through its log function: keep
+        # the reason for the one message above.
+        causes = []
+        response = await fetch_data(
+            "events", log_fn=lambda message, level="ERROR": causes.append(message)
+        )
+        if response is None:
+            raise RuntimeError("; ".join(causes) or "No response from the events feed")
+
+        self.events = json.loads(response) if isinstance(response, str) else response
+        if await self.process_and_store_events() is False:
+            raise RuntimeError("Event ingestion incomplete")
+        await self.prune_old_events()
 
     async def prune_old_events(self):
         await self.poliswag.db.execute_query_to_database(
@@ -169,7 +200,7 @@ class EventManager:
                 complete = False
                 self.poliswag.utility.log_to_file(
                     f"Error storing event {event.get('name', 'unknown')}: {str(e)}",
-                    "ERROR",
+                    "WARNING" if self._fetch_failures.count else "ERROR",
                 )
 
         if not complete:
