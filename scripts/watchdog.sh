@@ -28,7 +28,7 @@ STALE_AFTER=600
 CRASH_RESTARTS=3
 
 log() { logger -t poliswag-watchdog "$*"; }
-inspect() { docker inspect -f "$1" "$CONTAINER" 2>/dev/null; }
+inspect() { timeout 30 docker inspect -f "$1" "$CONTAINER" 2>/dev/null; }
 alert() { python3 "$ROOT/scripts/notify_owner.py" --discord "$1" "$2"; }
 
 id=$(inspect '{{.Id}}')
@@ -69,7 +69,14 @@ age=$((now - beat))
 [ "$age" -ge "$STALE_AFTER" ] || exit 0
 
 log "heartbeat ${age}s old; restarting $CONTAINER"
-docker restart "$CONTAINER" >/dev/null
-alert "⚠️ **O Poliswag parou** (sem tick há $((age / 60)) min) e foi reiniciado pelo watchdog. Ver \`docker logs poliswag\` e \`journalctl -t poliswag-watchdog\`." \
-  "Poliswag reiniciado" \
+if timeout 120 docker restart "$CONTAINER" >/dev/null; then
+  outcome="e foi reiniciado pelo watchdog"
+  title="Poliswag reiniciado"
+else
+  log "docker restart $CONTAINER failed"
+  outcome="e o watchdog **não conseguiu reiniciá-lo**"
+  title="Poliswag parado"
+fi
+alert "⚠️ **O Poliswag parou** (sem tick há $((age / 60)) min) $outcome. Ver \`docker logs poliswag\` e \`journalctl -t poliswag-watchdog\`." \
+  "$title" \
   || log "could not alert the owner"
