@@ -26,7 +26,12 @@ KNOWLEDGE = Path.home() / "knowledge"
 MAX_ROWS = 500
 MAX_CELL = 400
 _READ = re.compile(r"^\s*(select|with|show|describe|desc|explain)\b", re.I)
-_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*|#[^\n]*", re.S)
+# Quoted text is matched first, so a "#" or ";" inside it is left alone.
+_TOKEN = re.compile(
+    r"""(?P<quoted>'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"|`(?:``|[^`])*`)"""
+    r"""|/\*.*?\*/|--(?=\s|$)[^\n]*|#[^\n]*""",
+    re.S,
+)
 
 HINTS = (
     "Schema hermiswag (MariaDB). Timestamps are Unix epoch seconds (UTC) unless "
@@ -86,16 +91,21 @@ def _cell(value):
 def run_query(sql):
     if not isinstance(sql, str) or not sql.strip():
         raise ValueError("Empty query.")
-    code = _COMMENT.sub(" ", sql).strip().rstrip(";").strip()
-    if ";" in code:
+    code = _TOKEN.sub(lambda m: m["quoted"] or " ", sql).strip().rstrip(";").strip()
+    if ";" in _TOKEN.sub(lambda m: "''" if m["quoted"] else " ", code):
         raise ValueError("One statement only.")
     if not _READ.match(code):
         raise ValueError("Read-only: SELECT, WITH, SHOW, DESCRIBE or EXPLAIN.")
     statement = code
     if re.match(r"^\s*(select|with)\b", code, re.I):
-        statement = f"SET STATEMENT max_statement_time=10 FOR {code}"
+        statement = (
+            "SET STATEMENT max_statement_time=10, "
+            f"sql_select_limit={MAX_ROWS + 1} FOR {code}"
+        )
     with _connect() as db:
-        with db.cursor() as cursor:
+        # Unbuffered: a query's own LIMIT overrides sql_select_limit, and the
+        # default cursor would hold the whole result in memory.
+        with db.cursor(pymysql.cursors.SSCursor) as cursor:
             cursor.execute(statement)
             columns = [c[0] for c in cursor.description or ()]
             rows = cursor.fetchmany(MAX_ROWS + 1)
@@ -205,10 +215,10 @@ def handle(message):
     if method == "tools/call":
         params = message.get("params") or {}
         name = params.get("name")
-        args = params.get("arguments") or {}
         try:
+            args = params.get("arguments") or {}
             if name == "community_knowledge":
-                result = knowledge(args.get("topic") or "")
+                result = knowledge(str(args.get("topic") or ""))
             elif name == "map_schema":
                 result = schema()
             elif name == "map_query":
@@ -219,6 +229,9 @@ def handle(message):
         except (ValueError, pymysql.MySQLError) as exc:
             # The database's own message helps fix the query; it holds no secrets.
             text, error = f"Erro: {exc}", True
+        except Exception as exc:
+            # A bad argument or an unreadable mapdb.env must not end the server.
+            text, error = f"Erro: {type(exc).__name__}", True
         return {"content": [{"type": "text", "text": text}], "isError": error}
     if method == "ping":
         return {}
