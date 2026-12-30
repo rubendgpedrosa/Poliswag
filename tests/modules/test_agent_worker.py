@@ -330,3 +330,37 @@ def test_starts_with_the_installed_units_command_line(monkeypatch, tmp_path):
     )
     agent_worker.main()
     assert started == [(tmp_path / "q", 1200)]
+
+
+@pytest.mark.parametrize(
+    ("body", "logged"),
+    [
+        ("import time\ntime.sleep(30)\n", "codex run timed out"),
+        ("import sys\nprint('SECRET', file=sys.stderr)\nsys.exit(3)\n", "returncode 3"),
+    ],
+)
+def test_a_failed_run_is_reported_without_its_output(worker, capsys, body, logged):
+    Path(worker.binaries["codex"]).write_text(f"#!{sys.executable}\n{body}")
+    worker.timeout = 0.3
+    request = public_job(worker)
+    worker.run_public_job(request)
+    assert worker.public_jobs.get(request["id"], 0)["state"] == "failed"
+    errors = capsys.readouterr().err
+    assert logged in errors
+    assert "SECRET" not in errors and "Olá" not in errors
+
+
+def test_cancel_during_a_run_stops_the_process(worker):
+    request = public_job(worker)
+    cancel = worker.public_jobs.directory(request["id"]) / "cancel"
+    Path(worker.binaries["codex"]).write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, time\n"
+        f"pathlib.Path({str(cancel)!r}).touch()\n"
+        "time.sleep(30)\n"
+    )
+    worker.timeout = 20
+    started = time.monotonic()
+    worker.run_public_job(request)
+    assert time.monotonic() - started < 15
+    assert worker.public_jobs.get(request["id"], 0)["state"] == "cancelled"
