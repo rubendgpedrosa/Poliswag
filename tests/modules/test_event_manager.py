@@ -569,6 +569,32 @@ class TestDropTwins:
         }
         assert drop_twins([next_year], [], self.rows + [next_year]) == ([next_year], [])
 
+    def test_a_copy_listed_after_the_start_post_is_not_announced(self):
+        from modules.event_manager import drop_twins
+
+        announced = {**self.ingame, "notification_date": "2026-10-27 10:00:05"}
+        rows = [self.local, announced]
+        assert drop_twins([self.local], [], rows) == ([], [])
+
+    def test_a_copy_listed_after_the_end_post_is_not_announced(self):
+        from modules.event_manager import drop_twins
+
+        announced = {**self.ingame, "notification_end_date": "2026-10-31 20:00:05"}
+        rows = [self.local, announced]
+        assert drop_twins([], [self.local], rows) == ([], [])
+        # The start marker says nothing about the end post.
+        rows = [self.local, {**self.ingame, "notification_date": "x"}]
+        assert drop_twins([], [self.local], rows) == ([], [self.local])
+
+    async def test_check_current_events_changes_reads_the_markers(self, em):
+        em.poliswag.db.get_data_from_database.side_effect = [
+            [{**self.local, "event_status": "active", "notification_date": None}],
+            [self.local, {**self.ingame, "notification_date": "2026-10-27 10:00:05"}],
+        ]
+        assert await em.check_current_events_changes() is None
+        query = em.poliswag.db.get_data_from_database.await_args.args[0]
+        assert "notification_date, notification_end_date" in query
+
     async def test_check_current_events_changes_applies_it(self, em):
         em.poliswag.db.get_data_from_database.side_effect = [
             [

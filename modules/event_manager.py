@@ -261,13 +261,15 @@ class EventManager:
         local-time listing and the in-game 10:00 one: "Halloween 2026 Part I"
         at 00:00 and at 10:00), which announced it twice, hours apart. Its
         start is announced at the earliest copy and its end at the latest;
-        the others are suppressed without being posted.
+        the others are suppressed without being posted. A copy the feed adds
+        after one of them was announced is suppressed too.
         """
         names = sorted({e["name"] for e in started + ended})
         if not names:
             return started, ended
         rows = await self.poliswag.db.get_data_from_database(
-            f"SELECT name, start, end FROM event WHERE name IN ({', '.join(['%s'] * len(names))})",
+            "SELECT name, start, end, notification_date, notification_end_date "
+            f"FROM event WHERE name IN ({', '.join(['%s'] * len(names))})",
             params=tuple(names),
         )
         return drop_twins(started, ended, rows or [])
@@ -472,11 +474,16 @@ class EventManager:
 def drop_twins(started, ended, rows):
     """`started` and `ended` without the copies of a same-named event whose
     time overlaps theirs: a start only from the earliest copy, an end only
-    from the latest, and one per name in a batch. `rows` are every stored
-    event with those names. Times compare as "YYYY-MM-DD HH:MM:SS" text."""
-    spans = {}
+    from the latest, and one per name in a batch; none at all once an
+    overlapping copy was announced. `rows` are every stored event with those
+    names. Times compare as "YYYY-MM-DD HH:MM:SS" text."""
+    spans, announced = {}, {"notification_date": set(), "notification_end_date": set()}
     for row in rows:
-        spans.setdefault(row["name"], []).append((str(row["start"]), str(row["end"])))
+        span = (str(row["start"]), str(row["end"]))
+        spans.setdefault(row["name"], []).append(span)
+        for marker, marked in announced.items():
+            if row.get(marker):
+                marked.add((row["name"], span))
 
     def twins(event):
         me = (str(event["start"]), str(event["end"]))
@@ -486,11 +493,13 @@ def drop_twins(started, ended, rows):
             if t != me and t[0] < me[1] and me[0] < t[1]
         ]
 
-    def keep(events, is_first):
+    def keep(events, is_first, marker):
         kept, seen = [], set()
         for event in events:
             me, others = twins(event)
             if event["name"] in seen or not is_first(me, others):
+                continue
+            if any((event["name"], t) in announced[marker] for t in others):
                 continue
             seen.add(event["name"])
             kept.append(event)
@@ -502,4 +511,7 @@ def drop_twins(started, ended, rows):
     def latest(me, others):
         return not any((t[1], t[0]) > (me[1], me[0]) for t in others)
 
-    return keep(started, earliest), keep(ended, latest)
+    return (
+        keep(started, earliest, "notification_date"),
+        keep(ended, latest, "notification_end_date"),
+    )
