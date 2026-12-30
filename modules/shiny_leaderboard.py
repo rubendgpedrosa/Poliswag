@@ -498,10 +498,18 @@ class ShinyLeaderboard:
                 self.last_date = today
                 return
             await self.send()
-            if Config.SHUNDO_LEADERBOARD_ENABLED:
-                await self.send_shundo()
+            # Recorded as soon as the public board is out: nothing that fails
+            # after it may post it again.
             self.last_date = today
             await self.poliswag.db.execute_query_to_database(
                 "UPDATE poliswag SET last_shiny_leaderboard_date=%s",
                 params=(today.isoformat(),),
             )
+            if Config.SHUNDO_LEADERBOARD_ENABLED:
+                try:
+                    await self.send_shundo()
+                except Exception as error:
+                    self.poliswag.utility.log_to_file(
+                        f"Shundo leaderboard delivery failed: {type(error).__name__}",
+                        "ERROR",
+                    )
