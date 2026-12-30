@@ -421,3 +421,10 @@ async def test_failed_shundo_board_never_reposts_the_public_one(delivery, monkey
     delivery.send_shundo.assert_awaited_once()
     delivery.poliswag.db.execute_query_to_database.assert_awaited_once()
     delivery.poliswag.utility.log_to_file.assert_called_once()
+
+
+@pytest.mark.parametrize("mode,label", [("shiny", "SHINIES"), ("shundo", "SHUNDOS")])
+def test_podium_names_what_it_counts(drawn_text, mode, label):
+    render_report(report_fixture(3), mode=mode)
+    texts = [content for _, content in drawn_text]
+    assert texts.count(label) == 3

@@ -222,7 +222,7 @@ def render_report(data, avatars=None, mode="shiny"):
         text(
             x + 150,
             top + (210 if index == 0 else 190),
-            "SHINIES",
+            "SHUNDOS" if mode == "shundo" else "SHINIES",
             17,
             GOLD if leader else MUTED,
             weight=650,
