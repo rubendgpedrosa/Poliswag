@@ -9,11 +9,13 @@ from modules.config import Config
 # pymysql error codes that indicate a lost/broken connection that may recover
 # on reconnect. 2006 = "MySQL server has gone away", 2013 = "Lost connection".
 _RECONNECT_ERRNOS = {2006, 2013}
-# 2003 = "Can't connect to MySQL server". ping(reconnect=True) re-raises its
-# internal reconnect failure (typically 2003) instead of the original 2006 /
-# 2013, so pre-execution recovery also retries 2003. Post-execution failures
-# are never replayed regardless of errno (see _execute_query_sync).
+# 2003 = "Can't connect to MySQL server". Before execution nothing has reached
+# the server, so it is as safe to retry as 2006 / 2013. Post-execution
+# failures are never replayed regardless of errno (see _execute_query_sync).
 _PREEXEC_RETRY_ERRNOS = _RECONNECT_ERRNOS | {2003}
+# After a failed reconnect, later calls fail at once for this long. Without it
+# every caller queued on the shared lock waits out its own connect timeouts.
+_RECONNECT_COOLDOWN_SECONDS = 10
 
 
 def connect(database, *, read_timeout=5, dict_rows=False, **extra):
@@ -37,6 +39,9 @@ def connect(database, *, read_timeout=5, dict_rows=False, **extra):
 
 
 class DatabaseConnector:
+    # time.monotonic() of the last failed reconnect; None while none is pending.
+    _reconnect_failed_at = None
+
     def __init__(self, database=None, *, lazy=False):
         # Optional schemas may defer the shared connection until first use.
         self.database = database or Config.DB_POLISWAG
@@ -198,8 +203,35 @@ class DatabaseConnector:
             self._lock.release()
             return result
 
+    def _reconnect(self):
+        """One bounded attempt to replace the shared connection."""
+        try:
+            self.db = self.connect_to_db()
+        except Exception:
+            self._reconnect_failed_at = time.monotonic()
+            raise
+        self._reconnect_failed_at = None
+
+    def _open_if_closed(self):
+        """Open the shared connection when there is none, or fail at once when
+        a reconnect has only just failed."""
+        if self.db is not None:
+            return
+        failed_at = self._reconnect_failed_at
+        if failed_at is None:
+            # First use of a lazy handle.
+            self.db = self.connect_to_db()
+        elif time.monotonic() - failed_at < _RECONNECT_COOLDOWN_SECONDS:
+            raise pymysql.err.OperationalError(
+                2003, "Database unreachable: the last reconnect just failed"
+            )
+        else:
+            self._reconnect()
+
     def _close_broken_connection(self):
         """Close the current suspect connection after a breakage."""
+        if self.db is None:
+            return
         try:
             self.db.close()
         except Exception as e:
@@ -214,8 +246,9 @@ class DatabaseConnector:
         failed refresh only logs -- the next call will try again.
         """
         self._close_broken_connection()
+        self.db = None
         try:
-            self.db = self.connect_to_db()
+            self._reconnect()
         except Exception as reconnect_err:
             logging.error(f"Reconnect failed: {reconnect_err}")
 
@@ -235,8 +268,7 @@ class DatabaseConnector:
         return None
 
     def _execute_query_sync(self, query, fetch, retries, params=None):
-        if self.db is None:
-            self.db = self.connect_to_db()
+        self._open_if_closed()
         # Conservative retry contract (no SQL classification): bounded
         # recovery is allowed ONLY before cursor.execute begins -- a ping or
         # cursor-creation failure means nothing reached the server, so
@@ -252,21 +284,22 @@ class DatabaseConnector:
         last_error = None
         for attempt in range(retries):
             try:
-                self.db.ping(reconnect=True)
+                if self.db is None:
+                    self._reconnect()
+                # No argument: ping's own `reconnect` is deprecated, and a
+                # broken handle is replaced below instead.
+                self.db.ping()
             except pymysql.MySQLError as ping_err:
+                # Nothing was sent: replace the connection (one attempt) and
+                # try again. With no handle, the reconnect above was it.
                 last_error = ping_err
-                ping_errno = ping_err.args[0] if ping_err.args else None
                 logging.error(
                     f"Database ping failed on attempt {attempt + 1}: {ping_err}"
                 )
-                if ping_errno in _PREEXEC_RETRY_ERRNOS:
+                if self.db is not None:
                     self._refresh_after_breakage()
-                    time.sleep(0.25 * (attempt + 1))
-                    continue
-                rb_exc = self._rollback_quietly("ping")
-                if rb_exc is not None:
-                    self._refresh_after_breakage()
-                raise
+                time.sleep(0.25 * (attempt + 1))
+                continue
             except Exception as ping_unexp:
                 logging.error(f"Unexpected ping error: {ping_unexp}")
                 rb_exc = self._rollback_quietly("ping")
@@ -301,11 +334,7 @@ class DatabaseConnector:
                     # Cursor creation failed before execute: nothing was sent,
                     # so reconnect and retry is safe (bounded by retries).
                     self._rollback_quietly("cursor setup")
-                    try:
-                        self._close_broken_connection()
-                        self.db = self.connect_to_db()
-                    except Exception as reconnect_err:
-                        logging.error(f"Reconnect failed: {reconnect_err}")
+                    self._refresh_after_breakage()
                     time.sleep(0.25 * (attempt + 1))
                     continue
                 # Execution started (or non-connection error): clean up and
@@ -328,14 +357,14 @@ class DatabaseConnector:
         raise RuntimeError(f"Exceeded maximum retry attempts: {last_error}")
 
     def _transaction_sync(self, statements):
-        if self.db is None:
-            self.db = self.connect_to_db()
+        self._open_if_closed()
         try:
-            self.db.ping(reconnect=True)
+            self.db.ping()
         except pymysql.MySQLError as e:
             logging.error(f"Transaction ping failed: {e}")
             self._refresh_after_breakage()
-            raise
+            if self.db is None:
+                raise
         try:
             self.db.begin()
         except pymysql.MySQLError as e:

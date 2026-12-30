@@ -64,6 +64,17 @@ def is_guarded_set_update(statement):
     return match is not None
 
 
+def is_empty_table_seed(statement):
+    """A first row for a table that has none; a replay finds the row."""
+    match = re.fullmatch(
+        r"INSERT INTO (\w+) \([^)]*\)\s+SELECT [^()]+ FROM DUAL\s+"
+        r"WHERE NOT EXISTS \(SELECT 1 FROM \1\)",
+        statement,
+        re.I,
+    )
+    return match is not None
+
+
 def is_known_modify(clause, known_columns):
     """MODIFY COLUMN is re-runnable only when an earlier migration already
     created that column; modifying an unknown column errors on replay."""
@@ -87,7 +98,7 @@ def is_rerunnable(statement, known_columns=frozenset(), added_columns=frozenset(
         # A seed: the primary key makes a replay a no-op, and it must not
         # overwrite a row the owner has since activated or edited.
         return True
-    if is_guarded_set_update(statement):
+    if is_guarded_set_update(statement) or is_empty_table_seed(statement):
         return True
     match = re.fullmatch(r"ALTER TABLE \S+\s+(.+)", statement, re.I | re.S)
     if not match:
@@ -217,6 +228,7 @@ def test_rerunnable_accepts_a_guarded_set_append():
         "UPDATE db.t SET collecting = CONCAT_WS(',', NULLIF(collecting, ''), 'shiny') WHERE on = 1",
         "UPDATE db.t SET n = n + 1 WHERE FIND_IN_SET('shiny', collecting) = 0",
         "DELETE FROM db.t WHERE FIND_IN_SET('shiny', collecting) = 0",
+        "INSERT INTO t (a) SELECT 0 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM u)",
     ],
 )
 def test_rerunnable_rejects_unguarded_updates(statement):

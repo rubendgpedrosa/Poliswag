@@ -3,6 +3,7 @@
 import asyncio
 import os
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -13,9 +14,13 @@ from modules.database_connector import DatabaseConnector
 from modules.event_manager import EventManager
 from modules.event_notices import EventNotices
 from modules.event_store import EventStore
+from modules.migrations import split_statements
 from modules.utility import Utility
 
 _REAL_CONNECT = pymysql.connect
+_EVENT_TABLES = (
+    Path(__file__).parents[2] / "migrations/003_add_event_and_tracker_tables.sql"
+)
 pytestmark = pytest.mark.skipif(
     not os.getenv("EVENT_SQL_TEST_PORT"), reason="No disposable event database"
 )
@@ -41,12 +46,10 @@ def store():
         cur.execute("USE poliswag")
         cur.execute("DROP TABLE IF EXISTS event")
         cur.execute("DROP TABLE IF EXISTS excluded_event_type")
-        cur.execute("""CREATE TABLE event (
-            name VARCHAR(255), start DATETIME, end DATETIME, image VARCHAR(255),
-            event_type VARCHAR(50), link VARCHAR(255), extra_data JSON,
-            notification_date DATETIME, notification_end_date DATETIME,
-            PRIMARY KEY(name, start))""")
-        cur.execute("CREATE TABLE excluded_event_type (type VARCHAR(50) PRIMARY KEY)")
+        cur.execute("DROP TABLE IF EXISTS tracked_quest_reward")
+        # The tables the migrations build, not a copy written for this test.
+        for statement in split_statements(_EVENT_TABLES.read_text()):
+            cur.execute(statement)
         cur.execute("SET time_zone = '+00:00'")
 
     class Store:
