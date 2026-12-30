@@ -1,7 +1,7 @@
 """Tests for modules.event_notices.EventNotices.
 
 The event posts the scheduler sends: "Novos eventos", "Eventos que terminaram"
-and Monday's calendar. Moved here from tests/cogs/test_scheduled.py with the
+and Monday's calendar. Moved here from tests/cogs/scheduled/ with the
 code; the scheduling around them (_check_events, _check_weekly_digest) is still
 tested there.
 
