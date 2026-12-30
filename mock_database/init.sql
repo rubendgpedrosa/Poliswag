@@ -863,6 +863,11 @@ CREATE TABLE `event` (
   `start` datetime NOT NULL,
   `end` datetime DEFAULT NULL,
   `notification_date` datetime DEFAULT NULL,
+  `image` varchar(255) DEFAULT NULL,
+  `event_type` varchar(50) DEFAULT NULL,
+  `link` varchar(255) DEFAULT NULL,
+  `extra_data` longtext DEFAULT NULL,
+  `notification_end_date` datetime DEFAULT NULL,
   PRIMARY KEY (`name`,`start`)
 );
 
