@@ -19,6 +19,7 @@ from modules.pokemon_costume_sync import sync_pokemon_costumes
 from modules.pokemon_name_sync import sync_pokemon_names
 from modules.scheduler import Step, StepRunner
 from modules.state_store import StateFile
+from modules.utility import describe_error
 
 # Every loop passes once a minute; a step with `every` skips the passes in
 # between. The steps are grouped by what they must not wait behind:
@@ -202,6 +203,8 @@ class Scheduled(commands.Cog):
         # Loaded in cog_load (async) instead of here — __init__ can't await.
         self._last_weekly_digest_monday = None
         self._last_progress_embed_state = None
+        # The "scan done" post until Discord takes it.
+        self._completion_embed = None
         self._last_quest_export = None
         self._last_error_digest_at = None
         self._digest_state = StateFile("error-digest")
@@ -474,10 +477,13 @@ class Scheduled(commands.Cog):
             await asyncio.to_thread(
                 self.poliswag.quest_search.generate_pokemon_item_name_map
             )
-        if masterfile_refreshed or not self._megas_exported:
+        if masterfile_refreshed:
+            # A follow-up that fails below is then tried again next run.
+            self._megas_exported = self._pokemon_names_synced = False
+        if not self._megas_exported:
             await asyncio.to_thread(self.poliswag.mega_exporter.export)
             self._megas_exported = True
-        if masterfile_refreshed or not self._pokemon_names_synced:
+        if not self._pokemon_names_synced:
             await self._sync_pokemon_names()
 
     async def _sync_pokemon_names(self):
@@ -699,6 +705,7 @@ class Scheduled(commands.Cog):
         day_changed = await self.poliswag.scanner_manager.is_day_change()
         if day_changed:
             self.poliswag.scanner_status.reset_quest_plateau()
+            self._completion_embed = None
             # If this post fails, the progress starts a new message: yesterday's keeps its results.
             self.poliswag.quest_scanning_message = None
             self.poliswag.quest_scanning_message = (
@@ -717,6 +724,11 @@ class Scheduled(commands.Cog):
                     self.poliswag.QUEST_CHANNEL
                 )
             )
+
+        if self._completion_embed is not None:
+            await self._post_quest_embed(self._completion_embed)
+            self._completion_embed = None
+            return
 
         quest_completed = (
             await self.poliswag.scanner_status.is_quest_scanning_complete()
@@ -745,13 +757,20 @@ class Scheduled(commands.Cog):
                 ),
                 footer=f"{datetime.datetime.now().strftime('%d/%m/%Y às %H:%M')}",
             )
-            await self.poliswag.quest_exporter.export()
-            self._last_quest_export = datetime.datetime.now()
+            try:
+                await self.poliswag.quest_exporter.export()
+                self._last_quest_export = datetime.datetime.now()
+            except Exception as e:
+                # The 30-minute safety export retries; the scan is done anyway.
+                self.poliswag.utility.log_to_file(
+                    f"Quest export after the scan failed: {describe_error(e)}", "ERROR"
+                )
             await self.poliswag.scanner_manager.update_quest_scanning_state()
             await self.poliswag.scanner_status.record_quest_scan_completion(
                 {key: data["scanned"] for key, data in progress.items()}
             )
             self._last_progress_embed_state = None
+            self._completion_embed = embed
             # Posted only after the scan is saved as done, or a failure above
             # would repeat the public post every minute.
             try:
@@ -772,6 +791,10 @@ class Scheduled(commands.Cog):
             self._last_progress_embed_state = state
             embed = self._build_progress_embed(quest_completed)
 
+        await self._post_quest_embed(embed)
+        self._completion_embed = None
+
+    async def _post_quest_embed(self, embed):
         if self.poliswag.quest_scanning_message:
             try:
                 await self.poliswag.quest_scanning_message.edit(embed=embed)

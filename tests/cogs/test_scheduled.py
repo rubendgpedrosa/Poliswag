@@ -908,15 +908,31 @@ class TestCheckQuestScanProgress:
         cog.poliswag.quest_exporter.export.assert_awaited_once()
         cog.poliswag.scanner_manager.update_quest_scanning_state.assert_called_once()
 
-    async def test_failed_export_posts_no_tracked_quests(self, cog):
+    async def test_failed_export_still_ends_the_scan(self, cog):
         cog.poliswag.quest_scanning_message = MagicMock(edit=AsyncMock())
         cog.poliswag.scanner_status.is_quest_scanning_complete.return_value = (
             quest_progress((10, 10, 100.0), (8, 8, 100.0), completed=True)
         )
         cog.poliswag.quest_exporter.export.side_effect = OSError("disk full")
+        await cog._check_quest_scan_progress()
+        cog.poliswag.scanner_manager.update_quest_scanning_state.assert_awaited_once()
+        cog.poliswag.quest_search.check_tracked.assert_awaited_once()
+        assert cog._last_quest_export is None  # the safety export retries
+
+    async def test_failed_completion_post_is_sent_again(self, cog):
+        message = MagicMock(edit=AsyncMock(side_effect=[OSError("Discord"), None]))
+        cog.poliswag.quest_scanning_message = message
+        check = cog.poliswag.scanner_status.is_quest_scanning_complete
+        check.return_value = quest_progress(
+            (10, 10, 100.0), (8, 8, 100.0), completed=True
+        )
         with pytest.raises(OSError):
             await cog._check_quest_scan_progress()
-        cog.poliswag.quest_search.check_tracked.assert_not_awaited()
+        check.return_value = None  # the scan is saved as done
+        await cog._check_quest_scan_progress()
+        await cog._check_quest_scan_progress()
+        assert message.edit.await_count == 2
+        assert "CONCLUÍDO" in message.edit.call_args.kwargs["embed"].title
 
     async def test_failed_tracked_post_still_ends_the_scan(self, cog):
         cog.poliswag.quest_scanning_message = MagicMock(edit=AsyncMock())
