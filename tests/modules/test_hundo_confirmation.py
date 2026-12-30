@@ -245,3 +245,14 @@ async def test_claim_and_finish_are_autocommit_units_on_the_site_schema(
     )
     connection.commit.assert_not_called()
     assert connection.close.call_count == 2
+
+
+async def test_an_uncertain_attempt_stops_reading_history(setup):
+    bot, channel, notice, claim, finish = setup
+    channel.history.side_effect = lambda **kw: history()
+    row = {"discord_id": 1, "hundo_settings_revision": 2}
+    for age, reads in [(180, 1), (899, 2), (900, 2), (90000, 2)]:
+        claim.return_value = (False, {**notice, "status": "uncertain", "age": age})
+        assert await delivery.send_once(bot, row, discord.Embed()) is None
+        assert channel.history.call_count == reads
+    bot.http.request.assert_not_awaited()

@@ -2,6 +2,8 @@
 The database is faked; the roll is the real one, fed vectors that the
 reference JavaScript rolls to 0 (see tests/modules/test_shiny_roll.py)."""
 
+import sqlite3
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -263,7 +265,7 @@ class TestAlertSpawns:
         alerts.poliswag.db.get_data_from_database.assert_not_awaited()
 
     async def test_a_roll_of_zero_is_sent(self, alerts):
-        with_spawns(alerts, [spawn(), spawn(OTHER, first_seen_timestamp=1791629100)])
+        with_spawns(alerts, [spawn(), spawn(OTHER, updated=1791629100)])
         await alerts.tick()
         alerts.store.record_alert.assert_awaited_once_with(OWNER, ZERO, 25, 0)
         sent = alerts.user.send.call_args.kwargs
@@ -350,11 +352,11 @@ class TestAlertSpawns:
         assert "nearby" not in sql and "lure" not in sql
         assert "pokemon_id <> 132" in sql and "is_ditto = 0" in sql
         assert "display_pokemon_id" in sql
-        watermark, expires_after = (
+        written_after, seen_after, expires_after = (
             alerts.poliswag.db.get_data_from_database.call_args.kwargs["params"]
         )
         # Reads a few minutes back, for spawns that were waiting for their IV.
-        assert watermark == 1791628000 - shiny_alerts.LOOK_BACK
+        assert written_after == seen_after == 1791628000 - shiny_alerts.LOOK_BACK
         assert isinstance(expires_after, int)
 
 
@@ -788,3 +790,124 @@ def test_a_spawn_outside_every_active_fence_reaches_nobody():
     # area: following every area still does not deliver a spawn none covers.
     both = recipient(leiria=1, marinha=1)
     assert shiny_alerts.plays_there(both, {"lat": 38.0, "lon": -9.5}) is False
+
+
+class TestUpgradedSpawns:
+    """The real spawn query, on SQLite: nearby first, wild much later."""
+
+    START = 1791628000
+
+    @pytest.fixture
+    def scanner(self, alerts, mocker):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        db.execute(f"ATTACH ':memory:' AS {Config.DB_SCANNER_NAME}")
+        table = f"{Config.DB_SCANNER_NAME}.pokemon"
+        columns = [*spawn(), "is_ditto", "display_pokemon_id", "form"]
+        columns.remove("form_id")
+        db.execute(f"CREATE TABLE {table} ({','.join(columns)})")
+        clock = mocker.patch("modules.shiny_alerts.time.time")
+        clock.return_value = self.START
+
+        def write(encounter, at, **over):
+            row = spawn(encounter, expire_timestamp=at + 1800, **over)
+            row.update(updated=at, form=row.pop("form_id"), is_ditto=0)
+            row.setdefault("first_seen_timestamp", at)
+            db.execute(f"DELETE FROM {table} WHERE id = ?", (encounter,))
+            db.execute(
+                f"INSERT INTO {table} ({','.join(row)}) "
+                f"VALUES ({','.join('?' * len(row))})",
+                tuple(row.values()),
+            )
+
+        async def read(sql, params=None, **_):
+            if "seen_type IN" not in sql:
+                return []
+            return [dict(r) for r in db.execute(sql.replace("%s", "?"), params)]
+
+        state = {"watermark": self.START}
+        alerts.poliswag.db.get_data_from_database = AsyncMock(side_effect=read)
+        alerts.store.watermark = AsyncMock(side_effect=lambda: state["watermark"])
+        alerts.store.set_watermark = AsyncMock(
+            side_effect=lambda value: state.update(watermark=value)
+        )
+        alerts.store.recipients.return_value = [recipient()]
+
+        async def tick(seconds):
+            clock.return_value = self.START + seconds
+            await alerts._alert_spawns()
+
+        def sent():
+            return [c.args[1] for c in alerts.store.record_alert.await_args_list]
+
+        return SimpleNamespace(write=write, tick=tick, sent=sent, state=state)
+
+    async def test_an_upgrade_after_the_look_back_is_alerted(self, scanner):
+        start = self.START
+        scanner.write(ZERO, start, seen_type="nearby_stop", first_seen_timestamp=start)
+        scanner.write(OTHER, start + 400, first_seen_timestamp=start + 400)
+        await scanner.tick(420)
+        assert scanner.sent() == []
+        scanner.write(ZERO, start + 450, first_seen_timestamp=start)
+        await scanner.tick(480)
+        assert scanner.sent() == [ZERO]
+        assert scanner.state["watermark"] == start + 450
+
+    async def test_what_was_on_the_map_before_the_start_stays_quiet(self, scanner):
+        # A rewrite of a spawn older than the stored watermark's look-back:
+        # the first tick after a deploy must not alert it.
+        old = self.START - shiny_alerts.LOOK_BACK - 1
+        scanner.write(ZERO, self.START + 30, first_seen_timestamp=old)
+        await scanner.tick(60)
+        assert scanner.sent() == []
+
+    async def test_a_rewrite_does_not_bring_an_old_spawn_to_a_newcomer(
+        self, alerts, scanner
+    ):
+        start = self.START
+        scanner.write(ZERO, start, first_seen_timestamp=start)
+        await scanner.tick(60)
+        scanner.write(ZERO, start + 600, first_seen_timestamp=start)
+        alerts.store.recipients.return_value = [recipient(), recipient(discord_id=222)]
+        await scanner.tick(660)
+        assert alerts.store.record_alert.await_count == 1
+
+
+def refused(status=500):
+    return discord.HTTPException(MagicMock(status=status, reason="x"), "no")
+
+
+class TestOneRefusedSend:
+    async def test_the_other_recipients_still_get_their_alert(self, alerts):
+        with_spawns(alerts, [spawn()])
+        alerts.store.recipients.return_value = [recipient(), recipient(discord_id=222)]
+        alerts.poliswag.get_channel.return_value.send = AsyncMock(
+            side_effect=refused(403)
+        )
+        alerts.store.recipients.return_value[0]["channel_id"] = 101
+        alerts.store.recipients.return_value[1]["channel_id"] = 102
+        await alerts._alert_spawns()
+        assert alerts.store.record_alert.await_count == 2
+        alerts.store.set_watermark.assert_awaited_once()
+        assert alerts.poliswag.utility.log_to_file.call_count >= 2
+
+    async def test_a_failed_link_notice_does_not_stop_the_next_one(self, alerts):
+        row = {"status": "linked", "trainer_name": "Faynn", "fail_reason": None}
+        alerts.store.unannounced.return_value = [
+            {**row, "discord_id": OWNER},
+            {**row, "discord_id": 222},
+        ]
+        alerts.user.send.side_effect = refused()
+        await alerts._announce_links()
+        # The failed one is tried again; the next is still handled.
+        alerts.store.mark_announced.assert_awaited_once_with(222)
+
+    async def test_a_failed_switch_off_notice_does_not_stop_the_next_one(self, alerts):
+        row = {"shiny_notify_discord": 0, "shiny_map": 1, "channel_id": None}
+        alerts.store.notification_changes.return_value = [
+            {**row, "discord_id": OWNER},
+            {**row, "discord_id": 222},
+        ]
+        alerts.user.send.side_effect = [refused(), None]
+        await alerts._confirm_notification_changes()
+        assert alerts.user.send.await_count == 2

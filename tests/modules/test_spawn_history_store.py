@@ -412,18 +412,14 @@ class TestLeaderboard:
                 spawn_history.read_leaderboard(connection, 1), 1
             )
 
-    def test_a_trainer_without_a_player_id_is_refused(self, monkeypatch):
-        result_trainers = trainer_rows([("ghost", "not-an-id")])
-        connection = MagicMock()
-        cursor = connection.cursor.return_value
-        cursor.fetchall.side_effect = state_fetches(int(time.time())) + [
-            result_trainers,
+    def test_a_trainer_without_a_player_id_is_skipped(self, monkeypatch, caplog):
+        result = self.run_leaderboard(
+            monkeypatch,
+            trainer_rows([("ghost", "not-an-id"), ("solo", PLAYER_A)]),
             [],
-        ]
-        with pytest.raises(ValueError, match="ID"):
-            spawn_history.build_leaderboard(
-                spawn_history.read_leaderboard(connection, 1), 1
-            )
+        )
+        assert [row["trainer"] for row in result["trainers"]] == ["solo"]
+        assert "ghost" in caplog.text
 
 
 async def test_ranking_runs_after_the_snapshot_connection_closes(monkeypatch):
@@ -451,3 +447,9 @@ async def test_ranking_runs_after_the_snapshot_connection_closes(monkeypatch):
         "metadata": {"available": True},
         "trainers": [],
     }
+
+
+def test_the_history_takes_the_same_event_rates_as_the_alerts():
+    # ShinyStore.event_odds: a hand-set rate with no end date is active.
+    sql = " ".join(spawn_history.capture_sql().split())
+    assert "r.rate >= 2 AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP())" in sql

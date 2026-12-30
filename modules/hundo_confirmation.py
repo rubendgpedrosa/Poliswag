@@ -16,6 +16,9 @@ from discord.http import Route
 # claim and finish are units of work on the site's schema (bot.site_db): each
 # statement commits on its own (autocommit), so the claim is durable before
 # the send and never waits on a later statement.
+# How long after the send an uncertain attempt still has its history read, in
+# seconds. A failed or early read gets another go; after this it stays as it is.
+_RECOVERY_SECONDS = 900
 _CLAIM = {"dict_rows": True, "autocommit": True}
 _FINISH = {"dict_rows": False, "autocommit": True}
 
@@ -67,6 +70,8 @@ async def send_once(bot, row, embed):
         # Another worker may still be sending. Do not enable an explicit retry
         # until its bounded request has had ample time to finish.
         if notice["age"] < 120:
+            return None
+        if notice["status"] == "uncertain" and notice["age"] >= _RECOVERY_SECONDS:
             return None
         try:
             after = notice["started_at"].replace(tzinfo=timezone.utc) - timedelta(

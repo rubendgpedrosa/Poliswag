@@ -21,6 +21,7 @@ def spawn(**overrides):
         "expire_timestamp": 2_000_000_000,
         "expire_timestamp_verified": True,
         "first_seen_timestamp": 1_000_000_000,
+        "updated": 1_000_000_000,
         "seen_type": "encounter",
         "iv": 100,
         "atk_iv": 15,

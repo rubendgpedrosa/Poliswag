@@ -1,7 +1,7 @@
 from datetime import datetime
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -407,3 +407,24 @@ async def test_send_shundo_refuses_a_bad_period_before_any_connection(monkeypatc
     with pytest.raises(ValueError, match="entre 1 e 48"):
         await delivery.send_shundo(hours=spawn_history.RETENTION_HOURS + 1)
     assert bot.db.units == []
+
+
+async def test_failed_shundo_board_never_reposts_the_public_one(delivery, monkeypatch):
+    monkeypatch.setattr(Config, "SHUNDO_LEADERBOARD_ENABLED", True)
+    delivery.poliswag.utility = SimpleNamespace(log_to_file=Mock())
+    delivery.send_shundo.side_effect = RuntimeError("owner DM refused")
+    for minute in range(3):
+        await delivery.tick(
+            datetime(2026, 10, 13, 9, minute, tzinfo=ZoneInfo("Europe/Lisbon"))
+        )
+    delivery.send.assert_awaited_once()
+    delivery.send_shundo.assert_awaited_once()
+    delivery.poliswag.db.execute_query_to_database.assert_awaited_once()
+    delivery.poliswag.utility.log_to_file.assert_called_once()
+
+
+@pytest.mark.parametrize("mode,label", [("shiny", "SHINIES"), ("shundo", "SHUNDOS")])
+def test_podium_names_what_it_counts(drawn_text, mode, label):
+    render_report(report_fixture(3), mode=mode)
+    texts = [content for _, content in drawn_text]
+    assert texts.count(label) == 3
