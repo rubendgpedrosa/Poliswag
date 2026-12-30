@@ -102,7 +102,20 @@ class TestCheckTrackedByCmd:
     async def test_delegates_to_quest_search(self, cog):
         ctx = make_ctx()
         await Tracker.check_tracked_by_cmd.callback(cog, ctx)
-        cog.poliswag.quest_search.check_tracked.assert_awaited_once_with(ctx)
+        cog.poliswag.quest_search.check_tracked.assert_awaited_once()
+        # Nothing was sent by the search, so the command says so.
+        ctx.send.assert_awaited_once()
+        assert "Não encontrei" in ctx.send.call_args.kwargs["embed"].description
+
+    async def test_results_get_no_extra_message(self, cog):
+        ctx = make_ctx()
+
+        async def found(channel):
+            await channel.send(embed="RESULTS")
+
+        cog.poliswag.quest_search.check_tracked.side_effect = found
+        await Tracker.check_tracked_by_cmd.callback(cog, ctx)
+        ctx.send.assert_awaited_once_with(embed="RESULTS")
 
 
 class TestLifecycle:
