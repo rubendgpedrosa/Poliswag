@@ -12,6 +12,18 @@ from modules.permissions import mods_only
 # map. A Pokémon or an item needs one to five.
 MAX_MESSAGES = 5
 QUESTS_URL = "https://pogoleiria.pt/quests"
+# How much of a member's own words a reply repeats.
+MAX_ECHO = 100
+
+
+def _short(text):
+    return text if len(text) <= MAX_ECHO else f"{text[:MAX_ECHO]}…"
+
+
+def _reply(text):
+    """A reply to the member: the text mentions them, and Discord renders a
+    mention only in the description (a title is also capped at 256)."""
+    return build_embed("Quests", text)
 
 
 class Quests(commands.Cog):
@@ -78,11 +90,11 @@ class Quests(commands.Cog):
         area = area.strip()
         await scan_areas.ensure()
         if not area:
-            await ctx.send(embed=build_embed(self._areas_help(user)))
+            await ctx.send(embed=_reply(self._areas_help(user)))
             return
         key = self._resolve_area(area)
         if key is None:
-            await ctx.send(embed=build_embed(self._areas_help(user, area)))
+            await ctx.send(embed=_reply(self._areas_help(user, area)))
             return
         await self._send_quests(ctx, key, search.strip())
 
@@ -124,7 +136,7 @@ class Quests(commands.Cog):
         if not rows:
             return f"{user.mention}, não há áreas ativas de momento."
         prefix = (
-            f"{user.mention}, não conheço a área '{unknown}'."
+            f"{user.mention}, não conheço a área '{_short(unknown)}'."
             if unknown
             else f"{user.mention}, indica a área e a palavra-chave."
         )
@@ -134,13 +146,13 @@ class Quests(commands.Cog):
         user = ctx.author
         if not search:
             await ctx.send(
-                embed=build_embed(
+                embed=_reply(
                     f"{user.mention}, é necessário incluir algo para pesquisar!"
                 )
             )
             return
         if area_key not in scan_areas.active_keys():
-            await ctx.send(embed=build_embed(self._areas_help(user)))
+            await ctx.send(embed=_reply(self._areas_help(user)))
             return
 
         location = scan_areas.label(area_key)
@@ -149,9 +161,9 @@ class Quests(commands.Cog):
         )
         if not found_quests:
             await ctx.send(
-                embed=build_embed(
+                embed=_reply(
                     f"{user.mention}, não foram encontradas quests em {location} "
-                    f"para '{search}'!"
+                    f"para '{_short(search)}'!"
                 )
             )
             self.poliswag.utility.log_to_file(
@@ -165,8 +177,8 @@ class Quests(commands.Cog):
         )
 
         processing_msg = await ctx.send(
-            embed=build_embed(
-                f"⏳ {user.mention}, a processar resultados para '{search}'..."
+            embed=_reply(
+                f"⏳ {user.mention}, a processar resultados para '{_short(search)}'..."
             )
         )
         reward_groups = self.poliswag.quest_search.group_pokestops_by_reward(
