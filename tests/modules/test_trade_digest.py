@@ -1,7 +1,8 @@
 import asyncio
 from datetime import datetime
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from modules.config import Config
 from modules.trade_digest import TradeDigest, build_digest, describe, is_due, rows_since

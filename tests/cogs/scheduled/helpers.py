@@ -34,7 +34,6 @@ def _make_poliswag():
     poliswag.utility.read_new_error_entries = MagicMock(return_value=[])
     poliswag.MOD_CHANNEL = MagicMock()
     poliswag.MOD_CHANNEL.send = AsyncMock()
-    poliswag.lure_watcher.check_new_lures = AsyncMock(return_value=[])
     poliswag.lure_watcher.count_active_lures = AsyncMock(return_value=0)
     poliswag.change_presence = AsyncMock()
     poliswag.event_manager.mark_event_notified = AsyncMock()

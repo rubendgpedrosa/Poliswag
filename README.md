@@ -81,7 +81,7 @@ release; the in-game half never runs here. Two settings point at it:
 | `POLISNATCH_STATUS_URL` | The game-status endpoint. Not committed. |
 | `POLISNATCH_JOBS_KEY_FILE` | File holding the submit key, default `/etc/poliswag/secrets/polisnatch-jobs-key`. Read on each call, so a new key needs no restart. |
 
-Without the key those commands answer with a configuration error.
+Without the key the status poll fails.
 
 ## Project layout
 
