@@ -6,10 +6,12 @@ import aiohttp
 import discord
 from discord.ext import commands
 
+from cogs.bingo import BingoReviewView
 from cogs.event_panel import EventPanelView
 from modules import scan_areas
 from modules.account_guard import AccountGuard
 from modules.account_monitor import AccountMonitor
+from modules.bingo_service import BingoService
 from modules.config import Config
 from modules.database_connector import DatabaseConnector
 from modules.device_manager import DeviceManager
@@ -115,6 +117,7 @@ class Poliswag(commands.Bot):
         self.shiny_alerts = ShinyAlerts(self)
         self.tracking_health = TrackingHealth(self.site_db)
         self.fort_watcher = FortWatcher(self)
+        self.bingo_service = BingoService(self)
 
         self.QUEST_CHANNEL = None
         self.CONVIVIO_CHANNEL = None
@@ -290,10 +293,12 @@ class Poliswag(commands.Bot):
         await self.load_extension("cogs.claude_chat")
         await self.load_extension("cogs.mentions")
         await self.load_extension("cogs.support")
+        await self.load_extension("cogs.bingo")
         # Re-registers the persistent views so the buttons on messages posted
         # before a restart keep working.
         self.add_view(EventPanelView(self))
         self.add_view(FortReviewView(self))
+        self.add_view(BingoReviewView(self))
         try:
             await self.tree.sync()
         except Exception as e:

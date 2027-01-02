@@ -324,6 +324,12 @@ class Scheduled(commands.Cog):
                     every=300,
                     budget=180,
                 ),
+                Step(
+                    "bingo_maintenance",
+                    lambda: self._run_bingo_maintenance(),
+                    every=21600,
+                    budget=180,
+                ),
             ],
         }
 
@@ -1060,6 +1066,38 @@ class Scheduled(commands.Cog):
             "UPDATE poliswag SET last_tracking_alert_at = %s",
             params=(when.strftime("%Y-%m-%d %H:%M:%S") if when else None,),
         )
+
+    async def _run_bingo_maintenance(self):
+        service = getattr(self.poliswag, "bingo_service", None)
+        if service is None:
+            return
+        try:
+            cache_path = service.stats.cache_path
+            stale = (
+                not cache_path.exists()
+                or (time.time() - cache_path.stat().st_mtime) > 86400
+            )
+            if stale:
+                await service.refresh_stats()
+            result = await service.refresh_theme()
+            bingo_cog = self.poliswag.get_cog("Bingo")
+            if result.changed and result.theme is not None and bingo_cog is not None:
+                last_announced = await service.store.get_last_announced_key()
+                if last_announced != result.theme.event_key:
+                    guild_id = next(
+                        (g.id for g in getattr(self.poliswag, "guilds", [])), 0
+                    )
+                    if guild_id:
+                        await bingo_cog.announce_theme(guild_id, result.theme)
+                        await service.store.set_last_announced_key(
+                            result.theme.event_key
+                        )
+            if bingo_cog is not None:
+                await service.purge_expired(bingo_cog.delete_tracked_message)
+        except Exception as exc:
+            self.poliswag.utility.log_to_file(
+                f"Bingo maintenance failed: {exc}", "WARNING"
+            )
 
 
 async def setup(poliswag):

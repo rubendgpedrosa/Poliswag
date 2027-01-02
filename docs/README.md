@@ -22,6 +22,7 @@ Repo-level: [`../README.md`](../README.md) (setup, `make` targets, commands, pro
 | [`quests.md`](context/quests.md) | quest commands, the `quests.json` export contract, quest maps |
 | [`trades.md`](context/trades.md) | `!pokedex` codes, the digest, trade DMs/announcer, shared trade tables |
 | [`hundo-alerts.md`](context/hundo-alerts.md) | the 100IV DMs, their Poracle rules/template, or the site's switch |
+| [`bingo.md`](context/bingo.md) | Community Day Bingo cards, scraping, Mistral vision verification and standings |
 | [`events.md`](context/events.md) | event ingestion, Lisbon-time storage, CONVIVIO delivery/acks, repair tool, tests |
 | [`event-panel.md`](context/event-panel.md) | `!eventpanel`, the Eventos role button, its @everyone behaviour |
 | [`new-forts.md`](context/new-forts.md) | the message about new Pokéstops and Gyms, its moderator question, `state/new-forts.json` |

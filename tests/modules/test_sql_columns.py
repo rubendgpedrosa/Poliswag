@@ -107,7 +107,7 @@ def schema():
             if created:
                 read = (
                     _columns_of_view
-                    if "VIEW" in created.group(0).upper()
+                    if "OR REPLACE VIEW" in created.group(0).upper()
                     else _columns_of_create
                 )
                 tables.setdefault(created.group(1).lower(), set()).update(

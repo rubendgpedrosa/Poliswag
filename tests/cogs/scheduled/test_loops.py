@@ -171,7 +171,7 @@ class TestStepGroups:
 
     def test_every_step_is_in_exactly_one_loop(self, cog):
         names = [step.name for steps in cog._runner.loops.values() for step in steps]
-        assert len(names) == len(set(names)) == 25
+        assert len(names) == len(set(names)) == 26
 
     def test_alerts_keep_the_order_the_shiny_steps_rely_on(self, cog):
         names = [step.name for step in cog._runner.loops["alerts"]]

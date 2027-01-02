@@ -30,6 +30,8 @@ services:
       # PoliSnatch submit key (host: `polisnatch-dist jobs-key` writes it).
       # Read per call, never put in the environment or a log line.
       - /etc/poliswag/secrets:/etc/poliswag/secrets:ro
+    ports:
+      - "127.0.0.1:8781:8781"
     env_file:
       - .env
     networks:

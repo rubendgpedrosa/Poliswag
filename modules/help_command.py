@@ -18,6 +18,7 @@ _COG_DISPLAY_NAMES = {
     "Giveaways": "🎟️ Sorteios (admin)",
     "SpawnHistory": "📈 Histórico de spawns (dono)",
     "Support": "💚 Apoio",
+    "Bingo": "🎲 Bingo",
 }
 
 _NO_DESCRIPTION = "Sem descrição."
@@ -46,6 +47,7 @@ _MOD_TOPICS = {
     "Scheduled": "Eventos",
     "Announcements": "Anúncios",
     "Giveaways": "Anúncios",
+    "Bingo": "Eventos",
 }
 
 

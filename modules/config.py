@@ -91,6 +91,28 @@ class Config:
     TRADES_CHANNEL_ID = _env_int("TRADES_CHANNEL_ID")
     # New Pokéstops and Gyms (modules/fort_watcher.py); 0 = off.
     NEW_FORTS_CHANNEL_ID = _env_int("NEW_FORTS_CHANNEL_ID")
+    # Community Day Bingo (modules/bingo_service.py, cogs/bingo.py).
+    BINGO_CHANNEL_ID = _env_int("BINGO_CHANNEL_ID")
+    BINGO_SEED_SALT = os.environ.get("BINGO_SEED_SALT", "pogoleiria-bingo")
+    BINGO_UICONS_URL = os.environ.get(
+        "BINGO_UICONS_URL",
+        "https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS_OS",
+    )
+    BINGO_TYPE_UICONS_URL = os.environ.get("BINGO_TYPE_UICONS_URL", "")
+    BINGO_MASTERFILE_URL = os.environ.get(
+        "BINGO_MASTERFILE_URL",
+        "https://raw.githubusercontent.com/WatWowMap/Masterfile-Generator/refs/heads/master/master-latest-raw.json",
+    )
+    BINGO_VISION_API_URL = os.environ.get(
+        "BINGO_VISION_API_URL", "https://api.mistral.ai/v1/chat/completions"
+    )
+    BINGO_VISION_API_KEY = os.environ.get("BINGO_VISION_API_KEY") or os.environ.get(
+        "MISTRAL_API_KEY", ""
+    )
+    BINGO_VISION_MODEL = os.environ.get("BINGO_VISION_MODEL", "mistral-5-0-flash")
+    BINGO_WEB_API_PORT = _env_int("BINGO_WEB_API_PORT", 0)
+    BINGO_WEB_API_SECRET = os.environ.get("BINGO_WEB_API_SECRET", "")
+    BINGO_GUILD_ID = _env_int("BINGO_GUILD_ID", 0)
     # The raid board (modules/raid_board.py): the channel of each zone, as
     # "leiria:<channel id>,marinha:<channel id>". Empty turns it off.
     RAID_BOARD_CHANNELS = {
